@@ -46,6 +46,8 @@ The Formie source appears only when the [Formie](https://verbb.io/craft-plugins/
 - **Exported system fields:** ID, Date Created, Status, IP Address — plus every field value on the form.
 - **Analytics:** submission counts with period-over-period change, totals (submissions, spam, incomplete), and average per day.
 
+On Formie 4, choice fields use the selected labels, relationships use element titles, and uploads use filenames. Each Table or Repeater row gets a separate line within its report cell. Rating Field scores stay numeric, including zero. Booking Slot exports the saved service (when selected), date, and time slot. Password fields produce an empty cell.
+
 ## Shared Capabilities
 
 All three built-in sources support the same feature set:

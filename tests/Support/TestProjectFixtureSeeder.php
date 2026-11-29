@@ -216,7 +216,6 @@ final readonly class TestProjectFixtureSeeder
                 'title' => sprintf('Report Fixture Submission %03d', $index),
                 'isIncomplete' => false,
                 'isSpam' => false,
-                'isNewSubmission' => true,
             ]);
             $this->save(
                 Craft::$app->getElements()->saveElement($submission, runValidation: false, updateSearchIndex: false),

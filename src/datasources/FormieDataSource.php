@@ -13,6 +13,9 @@ use craft\db\Query;
 use DateTime;
 use lindemannrock\base\helpers\DateRangeHelper;
 use lindemannrock\base\helpers\PluginHelper;
+use verbb\formie\fields\Password;
+use verbb\formie\fields\Repeater;
+use verbb\formie\fields\Table;
 
 /**
  * Formie Data Source
@@ -519,6 +522,42 @@ class FormieDataSource extends BaseDataSource implements ResumableDataSourceInte
 
             case 'ipAddress':
                 return $submission->ipAddress ?? '';
+        }
+
+        $field = $submission->getFieldByHandle($handle);
+        if ($field instanceof Password) {
+            return '';
+        }
+
+        if (method_exists($submission, 'getFieldValueForReport') && $field !== null) {
+            if ($field instanceof \verbb\formie\base\Field && isset($submission->getContentState()->lockedValuesByUid[$field->uid])) {
+                return (string)$submission->getFieldValueForReport($handle);
+            }
+
+            // Keep suite ratings numeric and bookings tied to the saved schedule.
+            if ($field::class === 'lindemannrock\formieratingfield\fields\Rating') {
+                return (string)$submission->getFieldValue($handle);
+            }
+            if ($field::class === 'lindemannrock\formiebookingslotfield\fields\BookingSlot') {
+                $booking = $submission->getFieldValue($handle);
+                return implode(', ', array_filter([
+                    $booking['service'] ?? $booking['bookableKey'] ?? null,
+                    $booking['date'] ?? null,
+                    $booking['slot'] ?? null,
+                ], static fn($part) => $part !== null && $part !== ''));
+            }
+
+            if ($field instanceof Table || $field instanceof Repeater) {
+                $rows = [];
+                foreach ($submission->getFieldValue($handle) ?? [] as $key => $row) {
+                    $rows[] = (string)$field->getValueForReport([$key => $row], $submission);
+                }
+
+                return implode("\n", $rows);
+            }
+
+            $value = $submission->getFieldValueForReport($handle);
+            return is_array($value) ? \craft\helpers\Json::encode($value) : (string)$value;
         }
 
         // Handle form fields
