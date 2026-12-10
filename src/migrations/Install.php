@@ -140,6 +140,7 @@ class Install extends Migration
             'enableSchedule' => $this->boolean()->notNull()->defaultValue(false),
             'schedule' => $this->string(32)->null(), // e.g., 'daily2am', 'weekly'
             'lastGeneratedAt' => $this->dateTime()->null(),
+            'occurrenceCheckpoint' => $this->mediumText()->null(),
             'nextScheduledAt' => $this->dateTime()->null(),
             // Status
             'enabled' => $this->boolean()->notNull()->defaultValue(true),

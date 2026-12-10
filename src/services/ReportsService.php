@@ -11,6 +11,7 @@ namespace lindemannrock\reportmanager\services;
 use Craft;
 use craft\base\Component;
 use craft\helpers\Db;
+use craft\queue\Queue;
 use DateTime;
 use DateTimeZone;
 use lindemannrock\base\helpers\DateFormatHelper;
@@ -370,7 +371,9 @@ class ReportsService extends Component
             pluginHandle: 'report-manager',
         );
 
-        $queueDelay = max(1, $delay);
+        $checkpoint = $report->occurrenceCheckpoint === null ? null : json_decode($report->occurrenceCheckpoint, true, flags: JSON_THROW_ON_ERROR);
+        $due = $checkpoint['due'] ?? $nextScheduledAt->getTimestamp();
+        $queueDelay = $checkpoint === null ? max(1, $delay) : 1;
 
         $result = RecurringQueueHelper::ensurePending(
             pluginToken: 'reportmanager',
@@ -379,6 +382,7 @@ class ReportsService extends Component
             jobFactory: static fn(): ProcessScheduledReportJob => new ProcessScheduledReportJob([
                 'reportId' => (int) $report->id,
                 'runAtTime' => $runAtTime,
+                'due' => $due,
             ]),
             extraLikeTokens: [$this->scheduledReportQueueToken((int) $report->id)],
         );
@@ -413,6 +417,7 @@ class ReportsService extends Component
             'and',
             ['like', 'job', 'reportmanager'],
             ['like', 'job', 'ProcessScheduledReportJob'],
+            ['timeUpdated' => null],
         ];
 
         if ($reportId !== null) {
@@ -431,65 +436,157 @@ class ReportsService extends Component
      */
     public function queueScheduledReportExports(ReportRecord $report, ?int &$failedCount = null): int
     {
-        $plugin = ReportManager::getInstance();
-        $entityIds = $report->getEntityIdsArray();
-        $siteIds = $report->getSiteIdsArray();
+        $plan = $this->scheduledPlan($report);
         $queued = 0;
         $failedCount = 0;
-
-        if ($report->isCombined()) {
-            $export = $plugin->exports->createCombinedExport(
-                $report->dataSource,
-                $entityIds,
-                $report->exportFormat,
-                [
-                    'reportId' => $report->id,
-                    'dateRange' => $report->dateRange,
-                    'dateStart' => $report->dateRange === 'custom' ? $report->customDateStart : null,
-                    'dateEnd' => $report->dateRange === 'custom' ? $report->customDateEnd : null,
-                    'dateField' => $report->dateField,
-                    'fieldHandles' => $report->getFieldHandlesArray(),
-                    'siteIds' => $siteIds,
-                    'triggeredBy' => ExportRecord::TRIGGER_SCHEDULED,
-                    'triggeredByUserId' => null,
-                ]
-            );
-
-            if ($plugin->exports->queueExportGeneration($export, true)) {
-                return 1;
-            }
-
-            $failedCount = 1;
-
-            return 0;
-        }
-
-        foreach ($entityIds as $entityId) {
-            $export = $plugin->exports->createExport(
-                $report->dataSource,
-                $entityId,
-                $report->exportFormat,
-                [
-                    'reportId' => $report->id,
-                    'dateRange' => $report->dateRange,
-                    'dateStart' => $report->dateRange === 'custom' ? $report->customDateStart : null,
-                    'dateEnd' => $report->dateRange === 'custom' ? $report->customDateEnd : null,
-                    'dateField' => $report->dateField,
-                    'fieldHandles' => $report->getFieldHandlesArray(),
-                    'siteIds' => $siteIds,
-                    'triggeredBy' => ExportRecord::TRIGGER_SCHEDULED,
-                    'triggeredByUserId' => null,
-                ]
-            );
-
-            if ($plugin->exports->queueExportGeneration($export)) {
+        foreach ($plan['targets'] as $target) {
+            $export = $this->createScheduledExport($plan, $target);
+            if (ReportManager::getInstance()->exports->queueExportGeneration($export, $plan['combined'])) {
                 $queued++;
             } else {
                 $failedCount++;
             }
         }
-
         return $queued;
+    }
+
+    private function scheduledPlan(ReportRecord $report): array
+    {
+        $ids = array_values(array_unique($report->getEntityIdsArray()));
+        return [
+            'source' => $report->dataSource,
+            'format' => $report->exportFormat,
+            'combined' => $report->isCombined(),
+            'targets' => $report->isCombined() ? [$ids] : $ids,
+            'options' => [
+                'reportId' => $report->id,
+                'dateRange' => $report->dateRange,
+                'dateStart' => $report->dateRange === 'custom' ? Db::prepareDateForDb($report->customDateStart) : null,
+                'dateEnd' => $report->dateRange === 'custom' ? Db::prepareDateForDb($report->customDateEnd) : null,
+                'dateField' => $report->dateField,
+                'fieldHandles' => $report->getFieldHandlesArray(),
+                'siteIds' => $report->getSiteIdsArray(),
+                'triggeredBy' => ExportRecord::TRIGGER_SCHEDULED,
+                'triggeredByUserId' => null,
+            ],
+        ];
+    }
+
+    private function createScheduledExport(array $plan, int|array $target): ExportRecord
+    {
+        $exports = ReportManager::getInstance()->exports;
+        $export = is_array($target)
+            ? $exports->createCombinedExport($plan['source'], $target, $plan['format'], $plan['options'])
+            : $exports->createExport($plan['source'], $target, $plan['format'], $plan['options']);
+        if ($export->getIsNewRecord()) {
+            throw new \RuntimeException('Unable to persist scheduled export.');
+        }
+        return $export;
+    }
+
+    /**
+     * Finish one frozen occurrence. Each transaction locks the saved report
+     * before reading its cursor, including when an expired lease overlaps.
+     *
+     * @internal
+     * @since 5.7.0
+     * @return array{int,int} Counts of admitted and rejected exports
+     */
+    public function finishScheduledOccurrence(int $reportId, ?int $due): array
+    {
+        $db = Craft::$app->getDb();
+        $queue = Craft::$app->getQueue();
+        $atomic = $queue instanceof Queue && $queue->db === $db && $queue->proxyQueue === null;
+        if ($atomic) {
+            return $this->advanceOccurrence($reportId, $due, true);
+        }
+        // Proxy notifications may execute immediately on another connection.
+        // Serialize dispatchers across the two commits without hiding the queue row.
+        $mutex = Craft::$app->getMutex();
+        $lock = 'report-manager-scheduled-' . $reportId;
+        if (!$mutex->acquire($lock, 5)) {
+            throw new \lindemannrock\reportmanager\exceptions\QueueWorkBusyException('Scheduled occurrence is busy.');
+        }
+        try {
+            return $this->advanceOccurrence($reportId, $due, false);
+        } finally {
+            $mutex->release($lock);
+        }
+    }
+
+    private function advanceOccurrence(int $reportId, ?int $due, bool $atomic): array
+    {
+        $db = Craft::$app->getDb();
+        $counts = [0, 0];
+        $dispatchResult = null;
+        do {
+            $dispatch = null;
+            $more = $db->transaction(function() use ($reportId, &$due, $atomic, &$counts, $db, &$dispatch, &$dispatchResult): bool {
+                $db->createCommand('SELECT [[id]] FROM {{%reportmanager_reports}} WHERE [[id]] = :id FOR UPDATE', [':id' => $reportId])->queryScalar();
+                $report = ReportRecord::findOne($reportId);
+                if (!$report || !$report->enabled || !$report->enableSchedule || !$report->schedule) {
+                    return false;
+                }
+                $next = $this->normalizeDateTime($report->nextScheduledAt);
+                $plan = $report->occurrenceCheckpoint === null ? null : json_decode($report->occurrenceCheckpoint, true, flags: JSON_THROW_ON_ERROR);
+                $current = $plan['due'] ?? $next?->getTimestamp();
+                $due ??= $current;
+                if ($due === null || $due !== $current || ($plan === null && $due > time())) {
+                    return false;
+                }
+                if ($plan === null) {
+                    $plan = $this->scheduledPlan($report) + ['due' => $due, 'queued' => 0, 'failed' => 0];
+                } elseif (($index = (int)$plan['queued'] + (int)$plan['failed']) < count($plan['targets'])) {
+                    if (!$atomic && $dispatchResult !== null) {
+                        $plan[$dispatchResult ? 'queued' : 'failed']++;
+                        $dispatchResult = null;
+                        unset($plan['preparedId']);
+                    } else {
+                        $export = isset($plan['preparedId'])
+                            ? ExportRecord::findOne($plan['preparedId'])
+                            : $this->createScheduledExport($plan, $plan['targets'][$index]);
+                        if (!$atomic) {
+                            $plan['preparedId'] ??= $export->id;
+                            $dispatch = [$export, $plan['combined']];
+                        } else {
+                            $admitted = $this->admitScheduledExport($export, $plan['combined']);
+                            unset($plan['preparedId']);
+                            $plan[$admitted ? 'queued' : 'failed']++;
+                        }
+                    }
+                } else {
+                    $counts = [$plan['queued'], $plan['failed']];
+                    $report->occurrenceCheckpoint = null;
+                    $now = DateFormatHelper::now();
+                    $report->lastGeneratedAt = $now;
+                    if ($next?->getTimestamp() === $due) {
+                        $report->nextScheduledAt = $this->calculateNextScheduledTimeAfterRun($report->schedule, $next, $now);
+                    }
+                    if (!$report->save(false, ['occurrenceCheckpoint', 'nextScheduledAt', 'lastGeneratedAt'])) {
+                        throw new \RuntimeException('Unable to advance scheduled occurrence.');
+                    }
+                    return false;
+                }
+                $report->occurrenceCheckpoint = json_encode($plan, JSON_THROW_ON_ERROR);
+                if (!$report->save(false, ['occurrenceCheckpoint'])) {
+                    throw new \RuntimeException('Unable to checkpoint scheduled occurrence.');
+                }
+                return true;
+            });
+            if ($dispatch !== null) {
+                [$export, $combined] = $dispatch;
+                $dispatchResult = $this->admitScheduledExport($export, $combined);
+            }
+        } while ($more);
+        return $counts;
+    }
+
+    private function admitScheduledExport(?ExportRecord $export, bool $combined): bool
+    {
+        if ($export === null || $export->isFailed()) {
+            return false;
+        }
+        return !$export->isPending() || ReportManager::getInstance()->exports->queueExportGeneration($export, $combined);
     }
 
     /**

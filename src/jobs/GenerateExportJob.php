@@ -10,7 +10,9 @@ namespace lindemannrock\reportmanager\jobs;
 
 use Craft;
 use craft\queue\BaseJob;
+use lindemannrock\base\queue\ReservationAwareJobInterface;
 use lindemannrock\base\traits\QueueTtrTrait;
+use lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
 use lindemannrock\reportmanager\export\ExportContinuation;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\ReportManager;
@@ -25,7 +27,7 @@ use yii\queue\RetryableJobInterface;
  * @package   ReportManager
  * @since     5.0.0
  */
-class GenerateExportJob extends BaseJob implements RetryableJobInterface
+class GenerateExportJob extends BaseJob implements RetryableJobInterface, ReservationAwareJobInterface
 {
     use QueueTtrTrait;
 
@@ -47,11 +49,27 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface
      */
     public int $sequence = 0;
 
+    /** @inheritdoc */
+    public function beforeExecuteAttempt(int $attempt): void
+    {
+        if ($attempt <= 3) {
+            return;
+        }
+        $export = ExportRecord::findOne($this->exportId);
+        if ($export !== null && (ExportContinuation::supports($export)
+            || isset($export->getMetadataArray()[ExportContinuation::STATE_KEY]))) {
+            throw new \RuntimeException(ExportContinuation::failureMessage());
+        }
+    }
+
     /**
      * @inheritdoc
      */
     public function canRetry($attempt, $error): bool
     {
+        if ($error instanceof QueueWorkBusyException) {
+            return true;
+        }
         $export = ExportRecord::findOne($this->exportId);
         if ($export === null || (!ExportContinuation::supports($export)
             && !isset($export->getMetadataArray()[ExportContinuation::STATE_KEY]))) {
@@ -60,7 +78,11 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface
         if ($attempt < 3) {
             return true;
         }
-        ExportContinuation::fail($this->exportId, $error, $this->sequence);
+        try {
+            ExportContinuation::fail($this->exportId, $error, $this->sequence);
+        } catch (QueueWorkBusyException) {
+            return true;
+        }
 
         return false;
     }
@@ -90,7 +112,7 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface
                 );
             } catch (\Throwable $error) {
                 Craft::error("Export #{$this->exportId}, step {$this->sequence}: {$error->getMessage()}", 'report-manager');
-                if ($error instanceof \lindemannrock\reportmanager\exceptions\ExportStorageUnavailableException) {
+                if ($error instanceof QueueWorkBusyException || $error instanceof \lindemannrock\reportmanager\exceptions\ExportStorageUnavailableException) {
                     throw $error;
                 }
                 throw new \RuntimeException(ExportContinuation::failureMessage(), previous: $error);
@@ -102,7 +124,26 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface
             return;
         }
 
-        // Check if export is still pending
+        ExportContinuation::locked($this->exportId, function() use ($queue): void {
+            $export = ExportRecord::findOne($this->exportId);
+            if ($export === null) {
+                return;
+            }
+            if ($export->isProcessing()) {
+                $export->status = ExportRecord::STATUS_FAILED;
+                $export->completedAt = new \DateTime();
+                $export->errorMessage = ExportContinuation::failureMessage();
+                if (!$export->save(false, ['status', 'completedAt', 'errorMessage'])) {
+                    throw new \RuntimeException('Unable to persist export failure.');
+                }
+                throw new \RuntimeException($export->errorMessage);
+            }
+            $this->generateSingleJobExport($queue, $export);
+        });
+    }
+
+    private function generateSingleJobExport($queue, ExportRecord $export): void
+    {
         if (!$export->isPending()) {
             Craft::warning("Export #{$this->exportId} is not in pending status", 'report-manager');
             return;

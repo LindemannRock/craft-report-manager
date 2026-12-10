@@ -50,6 +50,8 @@ If the export detail page shows a blank gap under **Progress**, the bar may be i
 
 Selection and final assembly are budgeted separately from row generation. A repeatedly failing selection, exceptionally expensive individual record, slow storage, or final assembly can still exhaust its budget. Capture the failing phase and diagnostic error rather than increasing the global queue timeout without evidence. Custom sources and queued providers retain their existing single-job execution and need their own implementation review if they time out.
 
+If a worker stops during a queued provider export or a custom source that runs in a single job, the next delivery checks whether another worker still owns the export. Once the worker has gone, Report Manager marks the interrupted export **Failed**. Generate a fresh export after checking the provider and worker logs. Completed files remain available through their original export records.
+
 Completed exports remove durable working objects automatically. Failed exports keep their owned working data until deletion or retention cleanup. If a worker is killed during assembly and another host completes the export, disposable files can remain in the first host's Craft temporary directory; clean those through that host's normal temporary-file maintenance after confirming no worker is using them. They are not needed to resume the export.
 
 ## Scheduled reports aren't generating

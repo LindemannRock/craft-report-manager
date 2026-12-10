@@ -39,6 +39,7 @@ use lindemannrock\reportmanager\ReportManager;
  * @property string|null $schedule
  * @property \DateTime|null $lastGeneratedAt
  * @property \DateTime|null $nextScheduledAt
+ * @property string|null $occurrenceCheckpoint Frozen export plan and admission progress
  * @property bool $enabled
  * @property int $sortOrder
  * @property \DateTime $dateCreated

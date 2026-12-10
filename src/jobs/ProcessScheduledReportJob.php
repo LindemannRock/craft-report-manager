@@ -36,11 +36,17 @@ class ProcessScheduledReportJob extends BaseJob implements RetryableJobInterface
     public ?string $runAtTime = null;
 
     /**
+     * @var int|null UTC due timestamp. Older queued jobs resolve it from the saved report.
+     * @since 5.7.0
+     */
+    public ?int $due = null;
+
+    /**
      * @inheritdoc
      */
     public function canRetry($attempt, $error): bool
     {
-        return false;
+        return $error instanceof \lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
     }
 
     /**
@@ -77,18 +83,18 @@ class ProcessScheduledReportJob extends BaseJob implements RetryableJobInterface
             ? $rawNextScheduledAt
             : ($rawNextScheduledAt ? new \DateTime((string) $rawNextScheduledAt, new \DateTimeZone('UTC')) : null);
 
-        if ($nextScheduledAt && $nextScheduledAt > new \DateTime()) {
+        if ($report->occurrenceCheckpoint === null && $nextScheduledAt && $nextScheduledAt > new \DateTime()) {
             $this->setProgress($queue, 1, Craft::t('report-manager', 'Scheduled report is not due yet'));
-            $plugin->reports->queueScheduledReportJob($report);
+            $plugin->reports->queueScheduledReportJob($report, false);
             return;
         }
 
         $this->setProgress($queue, 0.1, Craft::t('report-manager', 'Queueing report exports'));
 
-        $failedCount = 0;
-        $queuedCount = $plugin->reports->queueScheduledReportExports($report, $failedCount);
-        $plugin->reports->markReportGenerated($report, $nextScheduledAt);
-        $plugin->reports->queueScheduledReportJob($report);
+        [$queuedCount, $failedCount] = $plugin->reports->finishScheduledOccurrence($this->reportId, $this->due);
+        if ($report->refresh()) {
+            $plugin->reports->queueScheduledReportJob($report, false);
+        }
 
         $this->setProgress($queue, 1, Craft::t('report-manager', 'Queued exports: {queued}; failed exports: {failed}.', [
             'queued' => $queuedCount,

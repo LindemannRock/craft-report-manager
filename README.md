@@ -3,9 +3,9 @@
 # Report Manager for Craft CMS
 
 [![Latest Version](https://img.shields.io/packagist/v/lindemannrock/craft-report-manager.svg)](https://packagist.org/packages/lindemannrock/craft-report-manager)
-[![Craft CMS](https://img.shields.io/badge/Craft%20CMS-5.10+-orange.svg)](https://craftcms.com/)
+[![Craft CMS](https://img.shields.io/badge/Craft%20CMS-5.12.5+-orange.svg)](https://craftcms.com/)
 [![PHP](https://img.shields.io/badge/PHP-8.2+-blue.svg)](https://php.net/)
-[![Logging Library](https://img.shields.io/badge/Logging%20Library-5.19.0%2B-green.svg)](https://github.com/LindemannRock/craft-logging-library)
+[![Logging Library](https://img.shields.io/badge/Logging%20Library-5.21.1%2B-green.svg)](https://github.com/LindemannRock/craft-logging-library)
 [![License](https://img.shields.io/packagist/l/lindemannrock/craft-report-manager.svg)](LICENSE.md)
 
 Saved reporting, content inventory, and export management for Craft CMS with extensible data source support.
@@ -35,10 +35,10 @@ This plugin is in active development and not yet available on the Craft Plugin S
 
 ## Requirements
 
-- Craft CMS 5.10+
+- Craft CMS 5.12.5+
 - PHP 8.2+
-- [LindemannRock Plugin Base](https://github.com/LindemannRock/craft-plugin-base) 5.38.2+ (required by Composer)
-- [Logging Library](https://github.com/LindemannRock/craft-logging-library) 5.19.0+ (required by Composer; install in CP for log viewing)
+- [LindemannRock Plugin Base](https://github.com/LindemannRock/craft-plugin-base) 5.41.0+ (required by Composer)
+- [Logging Library](https://github.com/LindemannRock/craft-logging-library) 5.21.1+ (required by Composer; install in CP for log viewing)
 - [Formie](https://verbb.io/craft-plugins/formie) 3.0+ — optional, enables the Formie data source
 
 ## Installation

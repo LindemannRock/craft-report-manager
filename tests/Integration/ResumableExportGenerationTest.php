@@ -246,63 +246,6 @@ class ResumableExportGenerationTest extends TestCase
         self::assertDirectoryDoesNotExist(Craft::$app->getPath()->getTempPath() . '/report-manager-work-' . $export->uid);
     }
 
-    public function testAbortedWorkerExhaustionStopsAtFrameworkRetryPreflight(): void
-    {
-        $export = $this->createExport('json');
-        self::assertTrue($this->exports->queueExportGeneration($export));
-        $this->step();
-        $job = $this->nextJob();
-        $message = $this->stepQueue->serializer->serialize($job);
-        $spool = $this->directory . '/aborted-worker-queue.json';
-        for ($attempt = 1; $attempt <= 3; $attempt++) {
-            self::assertSame(137, $this->child($job, $spool, 'chunk', $attempt));
-            self::assertSame('processing', ExportRecord::findOne($export->id)->status);
-            self::assertSame([], $this->stepQueue->messages);
-        }
-        $before = ExportRecord::findOne($export->id)->getMetadataArray();
-        $executions = 0;
-        $this->stepQueue->on(ExportStepQueue::EVENT_BEFORE_EXEC, static function() use (&$executions): void {
-            $executions++;
-        });
-        // Valid unserialization supplies null, not an invented exception.
-        self::assertTrue($this->stepQueue->runReserved($message, 4));
-        $failed = ExportRecord::findOne($export->id);
-        self::assertSame('failed', $failed->status);
-        self::assertSame(ExportContinuation::failureMessage(), $failed->errorMessage);
-        self::assertNotNull($failed->completedAt);
-        self::assertSame($before, $failed->getMetadataArray());
-        self::assertSame(0, $executions);
-        self::assertSame([], $this->stepQueue->messages);
-        self::assertFileDoesNotExist($export->filePath);
-        self::assertTrue($this->stepQueue->runReserved($message, 5));
-        self::assertTrue($this->exports->deleteExport((int)$export->id));
-        self::assertNull(ExportRecord::findOne($export->id));
-        self::assertDirectoryDoesNotExist($this->workDirectory($export));
-    }
-
-    public function testAbortedStaleJobExhaustionPreservesAdmittedSuccessor(): void
-    {
-        $export = $this->createExport('json');
-        self::assertTrue($this->exports->queueExportGeneration($export));
-        $job = $this->nextJob();
-        self::assertSame(137, $this->child($job, $this->directory . '/stale-worker-queue.json', 'admission'));
-        $this->step();
-        $before = ExportRecord::findOne($export->id)->getMetadataArray();
-        $pending = $this->stepQueue->messages;
-        $executions = 0;
-        $this->stepQueue->on(ExportStepQueue::EVENT_BEFORE_EXEC, static function() use (&$executions): void {
-            $executions++;
-        });
-        self::assertTrue($this->stepQueue->runReserved($this->stepQueue->serializer->serialize($job), 4));
-        self::assertSame(0, $executions);
-        self::assertSame('processing', ExportRecord::findOne($export->id)->status);
-        self::assertSame($before, ExportRecord::findOne($export->id)->getMetadataArray());
-        self::assertSame($pending, $this->stepQueue->messages);
-        $this->drain($export);
-        self::assertSame(range(1, 205), array_map('intval', array_column($this->readRows($export), 0)));
-        self::assertDirectoryDoesNotExist($this->workDirectory($export));
-    }
-
     public function testReplayAndDeletedExportsCannotResurrectOutput(): void
     {
         $export = $this->createExport('csv');

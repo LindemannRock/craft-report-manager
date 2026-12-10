@@ -35,6 +35,10 @@ Report Manager queues one job per enabled, scheduled report. When a report's job
 
 Calendar frequencies keep their cadence from the previous **Next Run**, even when the queue worker starts late. If the worker is late by more than one calendar occurrence, Report Manager generates the current export batch once and advances **Next Run** to the first future occurrence; it does not create a backlog of catch-up exports. Saving, editing, or re-enabling a schedule still establishes a fresh anchor from that change.
 
+Before queueing the first export, Report Manager saves the due time, selected entities, format, filters, and separate or combined mode for that run. If a worker stops halfway through, its replacement continues with the remaining exports. Deleting an export from history does not cause the scheduler to recreate it. Editing a report changes future runs. An active run finishes its original selection and keeps the next run time set by your edit.
+
+On Craft’s database queue, each child export, its queue row, and the saved progress commit together. A queue proxy sends a separate notification. If the proxy reports a push error after a worker has started or completed the export, the scheduler counts the export as queued and preserves its status and file. A rejected export that no worker claimed is counted as failed. If the producer stops after sending it, recovery can deliver another job for the same export record.
+
 > [!TIP]
 > Scheduled jobs run on Craft's queue. A queue worker must be running for scheduled reports to fire on time. The exports they produce follow the same queue, status, and retention flow as manual exports — see [Exports](exports.md).
 

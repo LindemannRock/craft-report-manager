@@ -22,6 +22,7 @@ use lindemannrock\logginglibrary\traits\LoggingTrait;
 use lindemannrock\reportmanager\datasources\DataSourceInterface;
 use lindemannrock\reportmanager\datasources\ResumableDataSourceInterface;
 use lindemannrock\reportmanager\exceptions\ExportStorageUnavailableException;
+use lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
 use lindemannrock\reportmanager\export\ExportContinuation;
 use lindemannrock\reportmanager\export\QueuedExportContext;
 use lindemannrock\reportmanager\export\QueuedExportResult;
@@ -447,9 +448,8 @@ class ExportService extends Component
     /**
      * Submit an export record for generation.
      *
-     * A rejected queue push leaves the export in a terminal failed state. This
-     * also prevents a proxy queue row that was inserted before a downstream
-     * push failure from generating the export later.
+     * A worker can claim the export before its proxy acknowledges the push.
+     * Fail an unclaimed export so a late delivery will skip it.
      *
      * @param ExportRecord $export Pending export record
      * @param bool $combined Whether to generate a combined standard export
@@ -472,13 +472,34 @@ class ExportService extends Component
 
             return true;
         } catch (\Throwable $e) {
-            $export->status = ExportRecord::STATUS_FAILED;
-            $export->completedAt = new DateTime();
-            $export->errorMessage = Craft::t(
-                'report-manager',
-                'The export could not be queued. Check the Craft queue configuration and try again.',
-            );
-            $export->save(false, ['status', 'completedAt', 'errorMessage']);
+            $admitted = $this->persistedGenerationAdmission($export);
+            if ($admitted === null) {
+                try {
+                    $admitted = ExportContinuation::locked($export->id, function() use ($export): bool {
+                        // The worker also reads pending and starts generation under this lock.
+                        $admitted = $this->persistedGenerationAdmission($export);
+                        if ($admitted !== null) {
+                            return $admitted;
+                        }
+                        $export->status = ExportRecord::STATUS_FAILED;
+                        $export->completedAt = new DateTime();
+                        $export->errorMessage = Craft::t(
+                            'report-manager',
+                            'The export could not be queued. Check the Craft queue configuration and try again.',
+                        );
+                        if (!$export->save(false, ['status', 'completedAt', 'errorMessage'])) {
+                            throw new \RuntimeException('Unable to persist export admission failure.');
+                        }
+                        return false;
+                    });
+                } catch (QueueWorkBusyException $busy) {
+                    // A worker may have claimed the pending export while we waited.
+                    $admitted = $this->persistedGenerationAdmission($export) ?? throw $busy;
+                }
+            }
+            if ($admitted) {
+                return true;
+            }
 
             $this->logError('Export generation job admission failed', [
                 'id' => $export->id,
@@ -487,6 +508,15 @@ class ExportService extends Component
 
             return false;
         }
+    }
+
+    /** A pending record has no admission outcome yet. Generation records startedAt when claimed. */
+    private function persistedGenerationAdmission(ExportRecord $export): ?bool
+    {
+        if (!Craft::$app->getDb()->usePrimary(fn() => $export->refresh())) {
+            return false;
+        }
+        return $export->isPending() ? null : $export->startedAt !== null;
     }
 
     /**

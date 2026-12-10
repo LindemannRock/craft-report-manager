@@ -13,6 +13,7 @@ use craft\helpers\Queue as QueueHelper;
 use DateTime;
 use lindemannrock\logginglibrary\traits\LoggingTrait;
 use lindemannrock\reportmanager\datasources\ResumableDataSourceInterface;
+use lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
 use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\ReportManager;
@@ -56,7 +57,7 @@ class ExportContinuation
         $mutex = Craft::$app->getMutex();
         $name = 'report-manager-export-' . $id;
         if (!$mutex->acquire($name, 5)) {
-            throw new \RuntimeException('Export is busy; retry the operation.');
+            throw new QueueWorkBusyException('Export is busy; retry the operation.');
         }
         try {
             return $callback();
