@@ -489,7 +489,7 @@ class ReportsService extends Component
      * before reading its cursor, including when an expired lease overlaps.
      *
      * @internal
-     * @since 5.7.0
+     * @since 5.6.5
      * @return array{int,int} Counts of admitted and rejected exports
      */
     public function finishScheduledOccurrence(int $reportId, ?int $due): array

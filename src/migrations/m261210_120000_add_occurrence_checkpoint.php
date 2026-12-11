@@ -13,7 +13,7 @@ use craft\db\Migration;
 /**
  * Preserve in-progress scheduled occurrences across worker reservations.
  *
- * @since 5.7.0
+ * @since 5.6.5
  */
 class m261210_120000_add_occurrence_checkpoint extends Migration
 {

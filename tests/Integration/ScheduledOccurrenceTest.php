@@ -22,7 +22,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Transaction and replay boundaries of a scheduled report.
  *
- * @since 5.7.0
+ * @since 5.6.5
  */
 final class ScheduledOccurrenceTest extends ReservationTestCase
 {

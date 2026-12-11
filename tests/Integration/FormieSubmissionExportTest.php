@@ -21,7 +21,7 @@ use verbb\formie\fields\Table;
 use verbb\formie\models\FieldLayout;
 
 /**
- * @since 5.7.0
+ * @since 5.6.5
  */
 final class FormieSubmissionExportTest extends TestCase
 {

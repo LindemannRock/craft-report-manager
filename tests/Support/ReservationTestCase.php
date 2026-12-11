@@ -17,7 +17,7 @@ use Symfony\Component\Process\Process;
 /**
  * Shares an owned database queue between independently bootstrapped workers.
  *
- * @since 5.7.0
+ * @since 5.6.5
  */
 abstract class ReservationTestCase extends TestCase
 {

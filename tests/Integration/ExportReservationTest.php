@@ -18,7 +18,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Generation after lease expiry on the Craft database queue.
  *
- * @since 5.7.0
+ * @since 5.6.5
  */
 final class ExportReservationTest extends ReservationTestCase
 {

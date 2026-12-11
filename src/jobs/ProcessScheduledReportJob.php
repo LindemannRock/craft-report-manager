@@ -37,7 +37,7 @@ class ProcessScheduledReportJob extends BaseJob implements RetryableJobInterface
 
     /**
      * @var int|null UTC due timestamp. Older queued jobs resolve it from the saved report.
-     * @since 5.7.0
+     * @since 5.6.5
      */
     public ?int $due = null;
 

@@ -4,7 +4,7 @@
 
 | Requirement | Version |
 |-------------|---------|
-| [Craft CMS](https://craftcms.com/) | 5.12.5+ |
+| [Craft CMS](https://craftcms.com/) | 5.12.6+ |
 | [PHP](https://php.net/) | 8.2+ |
 
 ## Dependencies
@@ -13,15 +13,15 @@ Composer pulls these packages automatically. Craft plugin dependencies also need
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| [lindemannrock/craft-plugin-base](https://github.com/LindemannRock/craft-plugin-base) | 5.41.0+ | Shared base plugin utilities (helpers, traits, layouts) |
-| [lindemannrock/craft-logging-library](https://github.com/LindemannRock/craft-logging-library) | 5.21.1+ | Required by Composer. Install in the control panel to view logs. |
+| [lindemannrock/craft-plugin-base](https://github.com/LindemannRock/craft-plugin-base) | 5.41.1+ | Shared base plugin utilities (helpers, traits, layouts) |
+| [lindemannrock/craft-logging-library](https://github.com/LindemannRock/craft-logging-library) | 5.21.2+ | Optional — install in CP for log viewing |
 | [openspout/openspout](https://github.com/openspout/openspout) | 4.28.5+ | Memory-bounded XLSX generation; downloaded automatically by Composer |
 
 ## Optional Integrations
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| [verbb/formie](https://verbb.io/craft-plugins/formie) | 3.0+ | Enables the Formie form-submissions data source |
+| [verbb/formie](https://verbb.io/craft-plugins/formie) | 3.x or 4.2.1+ within 4.x | Enables the Formie form-submissions data source |
 
 The Formie data source only appears when Formie is installed and enabled. The built-in Craft Entries and Craft Categories data sources work on every Craft install without any optional packages.
 

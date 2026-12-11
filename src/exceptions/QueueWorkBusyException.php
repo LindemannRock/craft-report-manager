@@ -15,7 +15,7 @@ use RuntimeException;
 /**
  * Another worker owns the durable operation for this reservation.
  *
- * @since 5.7.0
+ * @since 5.6.5
  */
 final class QueueWorkBusyException extends RuntimeException
 {

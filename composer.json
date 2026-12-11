@@ -30,9 +30,9 @@
     },
     "require": {
         "php": "^8.2",
-        "craftcms/cms": "^5.12.5",
-        "lindemannrock/craft-plugin-base": "^5.41.0",
-        "lindemannrock/craft-logging-library": "^5.21.1",
+        "craftcms/cms": "^5.12.6",
+        "lindemannrock/craft-plugin-base": "^5.41.1",
+        "lindemannrock/craft-logging-library": "^5.21.2",
         "openspout/openspout": "^4.28.5"
     },
     "require-dev": {
@@ -40,7 +40,7 @@
         "craftcms/phpstan": "dev-main",
         "phpstan/phpstan": "^1.12.33",
         "phpunit/phpunit": "^11.0",
-        "verbb/formie": "^4.2.0"
+        "verbb/formie": "^4.2.1"
     },
     "suggest": {
         "verbb/formie": "Required for Formie data source integration"
