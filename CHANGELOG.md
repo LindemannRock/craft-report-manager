@@ -1,5 +1,14 @@
 # Changelog
 
+## [5.6.5](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.4...v5.6.5) - 2026-12-11
+
+
+### Fixed
+
+* **datasources:** export saved Formie 4 field values ([c99b60f](https://github.com/LindemannRock/craft-report-manager/commit/c99b60f789319d1e933f20092838492bb5e4a94f))
+* **deps:** require Craft 5.12.6, Base 5.41.1, Logging Library 5.21.2 and Formie 4.2.1 ([91fdceb](https://github.com/LindemannRock/craft-report-manager/commit/91fdceb6fb03c26283f1bb0dd15d437385f9cbb4))
+* **queue:** recover interrupted exports and prevent duplicate scheduled runs ([1b0e7a2](https://github.com/LindemannRock/craft-report-manager/commit/1b0e7a26b928cb91ec3874c6ba19ee402890d3f9))
+
 ## [5.6.4](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.3...v5.6.4) - 2026-09-28
 
 
