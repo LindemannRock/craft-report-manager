@@ -59,7 +59,7 @@ class ReportManager extends Plugin
     /**
      * @inheritdoc
      */
-    public string $schemaVersion = '1.1.0';
+    public string $schemaVersion = '1.0.1';
 
     /**
      * @inheritdoc
