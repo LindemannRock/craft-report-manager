@@ -54,6 +54,14 @@ If a worker stops during a queued provider export or a custom source that runs i
 
 Completed exports remove durable working objects automatically. Failed exports keep their owned working data until deletion or retention cleanup. If a worker is killed during assembly and another host completes the export, disposable files can remain in the first host's Craft temporary directory; clean those through that host's normal temporary-file maintenance after confirming no worker is using them. They are not needed to resume the export.
 
+## A scheduled report fails with a foreign key error on `triggeredByUserId`
+
+A signed-in user's request can start Craft's queue. Older versions could attach that user's ID to a scheduled export. If the account disappeared before the export was saved, the database rejected the new record. Several failed jobs can refer to the same scheduled run.
+
+Update Report Manager and restart any long-running queue workers. Scheduled exports now leave the user ID empty. Manual exports still record who started them.
+
+Check **Report Manager → Exports** for a completed export covering that run and **Reports** for the next run time. If the export completed and the schedule advanced, you can release the individual failed jobs for that run. If the report is still overdue, open the control panel and let the queue process the pending run before starting a manual export.
+
 ## Scheduled reports aren't generating
 
 **Quick checks:**

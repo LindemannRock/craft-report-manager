@@ -317,6 +317,15 @@ class ExportService extends Component
         return ExportRecord::findOne($id);
     }
 
+    private function applyTrigger(ExportRecord $export, array $options, string $defaultTrigger): void
+    {
+        $export->triggeredBy = $options['triggeredBy'] ?? $defaultTrigger;
+        // A web request can run the queue on behalf of an unrelated user.
+        $export->triggeredByUserId = $export->triggeredBy === ExportRecord::TRIGGER_SCHEDULED
+            ? null
+            : ($options['triggeredByUserId'] ?? Craft::$app->getUser()->getId());
+    }
+
     /**
      * Create a new export record (pending status)
      *
@@ -342,8 +351,7 @@ class ExportService extends Component
         $export->format = $format;
         $export->status = ExportRecord::STATUS_PENDING;
         $export->progress = 0;
-        $export->triggeredBy = $options['triggeredBy'] ?? ExportRecord::TRIGGER_MANUAL;
-        $export->triggeredByUserId = $options['triggeredByUserId'] ?? Craft::$app->getUser()->getId();
+        $this->applyTrigger($export, $options, ExportRecord::TRIGGER_MANUAL);
         $export->reportId = $options['reportId'] ?? null;
 
         $this->applyDateSelection($export, $options);
@@ -435,8 +443,7 @@ class ExportService extends Component
         $export->filename = $filename;
         $export->status = ExportRecord::STATUS_PENDING;
         $export->progress = 0;
-        $export->triggeredBy = $options['triggeredBy'] ?? ExportRecord::TRIGGER_API;
-        $export->triggeredByUserId = $options['triggeredByUserId'] ?? Craft::$app->getUser()->getId();
+        $this->applyTrigger($export, $options, ExportRecord::TRIGGER_API);
         $export->reportId = $options['reportId'] ?? null;
         $storage = $this->_captureStorageIdentity($export);
         $this->prepareExportFilePath($export, $storage);
@@ -1654,8 +1661,7 @@ class ExportService extends Component
         $export->format = $format;
         $export->status = ExportRecord::STATUS_PENDING;
         $export->progress = 0;
-        $export->triggeredBy = $options['triggeredBy'] ?? ExportRecord::TRIGGER_MANUAL;
-        $export->triggeredByUserId = $options['triggeredByUserId'] ?? Craft::$app->getUser()->getId();
+        $this->applyTrigger($export, $options, ExportRecord::TRIGGER_MANUAL);
         $export->reportId = $options['reportId'] ?? null;
 
         $this->applyDateSelection($export, $options);

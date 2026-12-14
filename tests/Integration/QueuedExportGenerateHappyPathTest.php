@@ -41,6 +41,25 @@ final class QueuedExportGenerateHappyPathTest extends TestCase
         $this->settings()->exportPath = $this->createTrackedTempDirectory('report-provider-export-');
     }
 
+    public function testOnlyScheduledProviderExportsIgnoreTheCurrentUser(): void
+    {
+        $this->installStubProviderService();
+        $user = $this->createTestUser(self::MARKER . 'provider_runner');
+        $this->actingAs($user);
+
+        $api = $this->exports->createQueuedExport(StubQueuedExportProvider::handle(), 'csv');
+        self::assertTrue($api->refresh());
+        self::assertSame(ExportRecord::TRIGGER_API, $api->triggeredBy);
+        self::assertSame($user->id, $api->triggeredByUserId);
+
+        $scheduled = $this->exports->createQueuedExport(StubQueuedExportProvider::handle(), 'csv', options: [
+            'triggeredBy' => ExportRecord::TRIGGER_SCHEDULED,
+            'triggeredByUserId' => $user->id,
+        ]);
+        self::assertTrue($scheduled->refresh());
+        self::assertNull($scheduled->triggeredByUserId);
+    }
+
     public function testGenerateTableExportWritesFileAndCompletesRecord(): void
     {
         $this->installStubProviderService();

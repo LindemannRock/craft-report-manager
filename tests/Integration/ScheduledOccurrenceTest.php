@@ -33,6 +33,28 @@ final class ScheduledOccurrenceTest extends ReservationTestCase
     }
 
     #[DataProvider('modes')]
+    public function testScheduledExportsDoNotInheritTheQueueRunnerIdentity(string $mode, int $count): void
+    {
+        [$report] = $this->schedule($mode);
+        $user = $this->createTestUser(self::MARKER . 'queue_runner');
+        $this->actingAs($user);
+
+        self::assertSame([$count, 0], $this->reports->finishScheduledOccurrence((int)$report->id, null));
+        $exports = ExportRecord::findAll(['reportId' => $report->id]);
+        self::assertCount($count, $exports);
+        foreach ($exports as $export) {
+            self::assertSame(ExportRecord::TRIGGER_SCHEDULED, $export->triggeredBy);
+            self::assertNull($export->triggeredByUserId);
+        }
+
+        $manual = $report->isCombined()
+            ? $this->exports->createCombinedExport($report->dataSource, [1, 2], 'json')
+            : $this->exports->createExport($report->dataSource, 1, 'json');
+        self::assertTrue($manual->refresh());
+        self::assertSame($user->id, $manual->triggeredByUserId);
+    }
+
+    #[DataProvider('modes')]
     public function testRolledBackAdmissionAndCommittedAdmissionReplay(string $mode, int $count): void
     {
         [$report, $id] = $this->schedule($mode);
