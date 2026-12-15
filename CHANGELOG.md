@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.6.6](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.5...v5.6.6) - 2026-12-15
+
+
+### Fixed
+
+* **queue:** prevent scheduled exports from inheriting the queue runner's user ID ([6144f6d](https://github.com/LindemannRock/craft-report-manager/commit/6144f6de9f9e7aafc6a8dd462c466c49af4b3464))
+
 ## [5.6.5](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.4...v5.6.5) - 2026-12-11
 
 
