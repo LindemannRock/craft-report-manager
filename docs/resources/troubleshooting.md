@@ -2,6 +2,10 @@
 
 Common issues and how to resolve them. If something isn't covered here, check the [plugin logs](logging.md) (**Report Manager → Logs**, when the Logging Library is installed).
 
+## Why are some labels still in English after I select Bokmål?
+
+Check that your account **Language** is Norwegian Bokmål. Changing the formatting locale alone leaves the interface language unchanged. If you use custom translations, check the [Bokmål override path](translations.md) for this plugin. Shared controls use `translations/nb/lindemannrock-base.php`.
+
 ## A Formie export shows “Array” or an empty relationship cell
 
 Open the submission in Formie and confirm that the row, related element, or upload is present. After updating Report Manager, generate a fresh export. Previously downloaded files and completed exports retain their original contents.

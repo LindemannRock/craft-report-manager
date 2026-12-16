@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const approvedCustomerArchiveFileCount = 74;
+export const approvedCustomerArchiveFileCount = 75;
 const activeTemporaryPaths = new Set();
 let signalHandlersInstalled = false;
 
@@ -50,6 +50,8 @@ export function validateArchiveMembers(members) {
     }
     for (const required of [
         'composer.json',
+        'src/translations/no/report-manager.php',
+        'src/translations/nb/report-manager.php',
         'src/ReportManager.php',
         'src/config.php',
         'src/migrations/Install.php',

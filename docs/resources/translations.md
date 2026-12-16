@@ -17,9 +17,11 @@ Report Manager includes full translations for 12 languages out of the box.
 | Japanese | `ja` |
 | Swedish | `sv` |
 | Danish | `da` |
-| Norwegian | `no` |
+| Norwegian Bokmål | `nb` (also `no`) |
 
 Translations are automatically applied based on the user's preferred language in Craft's Control Panel settings.
+
+Choose **Norwegian Bokmål** in your Craft account. For custom wording in the control panel, use `translations/nb/report-manager.php`. Sites using `nb-NO` also fall back to `nb`. Existing `no` and `no-NO` sites keep their `no` overrides. Nynorsk (`nn`) is a separate language.
 
 ## Overriding Translations
 

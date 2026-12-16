@@ -53,6 +53,8 @@ test('customer archive preserves the approved current-candidate runtime boundary
     let temporaryPath = '';
     const files = checkPackageExport(packageRoot, {onTemporaryPath: (value) => { temporaryPath = value; }});
     assert.equal(files.length, approvedCustomerArchiveFileCount);
+    assert.equal(files.includes('src/translations/no/report-manager.php'), true);
+    assert.equal(files.includes('src/translations/nb/report-manager.php'), true);
     assert.equal(files.includes('composer.json'), true);
     assert.equal(files.includes('src/ReportManager.php'), true);
     assert.equal(files.includes('tests/TestCase.php'), false);
