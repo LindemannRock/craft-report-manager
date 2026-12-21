@@ -4,7 +4,7 @@
 
 | Requirement | Version |
 |-------------|---------|
-| [Craft CMS](https://craftcms.com/) | 5.12.6+ |
+| [Craft CMS](https://craftcms.com/) | 5.12.7+ |
 | [PHP](https://php.net/) | 8.2+ |
 
 ## Dependencies
@@ -13,8 +13,8 @@ Composer pulls these packages automatically. Craft plugin dependencies also need
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| [lindemannrock/craft-plugin-base](https://github.com/LindemannRock/craft-plugin-base) | 5.41.1+ | Shared base plugin utilities (helpers, traits, layouts) |
-| [lindemannrock/craft-logging-library](https://github.com/LindemannRock/craft-logging-library) | 5.21.2+ | Optional — install in CP for log viewing |
+| [lindemannrock/craft-plugin-base](https://github.com/LindemannRock/craft-plugin-base) | 5.43.0+ | Shared base plugin utilities (helpers, traits, layouts) |
+| [lindemannrock/craft-logging-library](https://github.com/LindemannRock/craft-logging-library) | 5.21.3+ | Optional — install in CP for log viewing |
 | [openspout/openspout](https://github.com/openspout/openspout) | 4.28.5+ | Memory-bounded XLSX generation; downloaded automatically by Composer |
 
 ## Optional Integrations
