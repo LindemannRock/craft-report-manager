@@ -21,7 +21,7 @@ Composer pulls these packages automatically. Craft plugin dependencies also need
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| [verbb/formie](https://verbb.io/craft-plugins/formie) | 3.x or 4.2.1+ within 4.x | Enables the Formie form-submissions data source |
+| [verbb/formie](https://verbb.io/craft-plugins/formie) | 3.x or 4.6.1+ within 4.x | Enables the Formie form-submissions data source |
 
 The Formie data source only appears when Formie is installed and enabled. The built-in Craft Entries and Craft Categories data sources work on every Craft install without any optional packages.
 
