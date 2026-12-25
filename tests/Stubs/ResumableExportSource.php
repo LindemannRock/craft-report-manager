@@ -18,6 +18,7 @@ use lindemannrock\reportmanager\datasources\ResumableDataSourceInterface;
  */
 class ResumableExportSource extends BaseDataSource implements ResumableDataSourceInterface
 {
+    public static array $values = [];
     public static int $count = 205;
     public static ?int $removed = null;
     public static ?int $bad = null;
@@ -109,7 +110,7 @@ class ResumableExportSource extends BaseDataSource implements ResumableDataSourc
             throw new \RuntimeException('The source record could not be serialized.');
         }
 
-        $row = [$identity['id'], $identity['id'] === 1 ? '=1+1' : 'العربية English ' . $entityId];
+        $row = [$identity['id'], self::$values[$identity['id']] ?? ($identity['id'] === 1 ? '=1+1' : 'العربية English ' . $entityId)];
         for ($index = 2; $index < self::$fieldCount; $index++) {
             $row[] = str_repeat('قيمة نموذجية English value ', 4) . $index;
         }

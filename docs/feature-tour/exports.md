@@ -12,6 +12,8 @@ An **export** is a single generated file produced from a report (or a scheduled 
 
 Which formats are offered is controlled by the CSV / JSON / Excel toggles in **Settings → Interface**. The pre-selected format for new reports is set by **Default Export Format** in **Settings → Export**.
 
+Entry and Category Number fields export as text. For example, a value of `123456.78` stays `123456.78` even when PHP normally displays fewer digits. The export uses the value Craft returns, so a field displayed as `12.50` may appear as `12.5`. CSV readers can apply their own formatting when they open the file.
+
 ## How Generation Works
 
 Saved reports and scheduled runs use Craft’s **queue**. Quick Export uses the queue by default. Here’s how a queued export runs.

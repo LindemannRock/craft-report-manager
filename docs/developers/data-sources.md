@@ -116,6 +116,12 @@ This contract applies to separate and combined reports. A source that returns mo
 
 The built-in Formie, Entries, and Categories sources use a separate, explicit continuation capability with shared Report Manager orchestration. Merely registering a custom source, or subclassing a built-in source, does not opt it into resumable execution. The existing interface and paging contract above remain supported without changes to custom integrations.
 
+### Numeric values
+
+`BaseDataSource::formatExportValue()` converts finite floats to decimal text that converts back to the same PHP value. This also applies to values inside arrays. If the number of decimal places matters, supply a string such as `'12.50'`. The formatter leaves that text intact.
+
+For resumable sources, Report Manager preserves native floats, including `0.0` and `1.0`, in encrypted work between queue steps. Final file formatting is a separate step. Check the resulting file with your intended reader before relying on native numeric cells for high-precision calculations.
+
 ### Column labels and identity
 
 Field labels are allowed to repeat. Report Manager keeps the first label unchanged and gives later columns a stable field-handle suffix, such as `Total` and `Total (netTotal)`. In a combined export, the source-identifying column is reserved first, so a field with the same label is also given its handle suffix instead of replacing that column.

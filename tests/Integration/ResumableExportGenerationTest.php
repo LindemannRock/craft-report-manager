@@ -319,6 +319,132 @@ class ResumableExportGenerationTest extends TestCase
         }
     }
 
+    public static function numericParts(): iterable
+    {
+        yield 'whole' => ['-1', [0.0, 1.0, -4.0], false];
+        yield 'fractions' => ['5', [123456.78, 0.1 + 0.2, 1.23456789123456], false];
+        yield 'volume' => ['5', [0, 0.0, 1.0, -4.0, 123456.78, '001.00'], true];
+    }
+
+    #[DataProvider('numericParts')]
+    public function testNumericPartsSurviveInterruptedCommitAndFreshAssembly(string $precision, array $values, bool $volume): void
+    {
+        $original = Craft::$app->getVolumes();
+        $previous = ini_get('serialize_precision');
+        $root = $this->directory;
+        if ($volume) {
+            $fs = new \craft\fs\Local(['handle' => 'amounts', 'name' => 'Amounts', 'path' => $root]);
+            $store = new \lindemannrock\reportmanager\tests\Stubs\StubExportVolume($fs, [
+                'uid' => '__rm_test_amounts', 'handle' => 'amounts', 'name' => 'Amounts', 'subpath' => 'nested',
+            ]);
+            $volumes = $this->createMock(\craft\services\Volumes::class);
+            $volumes->method('getVolumeByUid')->with($store->uid)->willReturn($store);
+            Craft::$app->set('volumes', $volumes);
+            $this->settings()->exportVolumeUid = $store->uid;
+        }
+        try {
+            ResumableExportSource::$count = 100 + count($values);
+            ResumableExportSource::$values = [1 => 5] + array_combine(range(101, 100 + count($values)), $values);
+            $export = $this->createExport('json');
+            $directory = ($volume ? "$root/nested/" : '') . $this->workDirectory($export);
+            self::assertTrue($this->exports->queueExportGeneration($export));
+            $this->step();
+            $this->step();
+            $work = new \lindemannrock\reportmanager\storage\ExportWorkStorage($export);
+            $committed = hash_file('sha256', "$directory/output-1");
+            ResumableExportSource::$values[1] = 'changed';
+            $message = array_shift($this->stepQueue->messages);
+            ini_set('serialize_precision', $precision);
+            ControlledExportContinuation::$interruptAt = 'chunk';
+            self::assertFalse($this->stepQueue->runReserved($message, 1));
+            $export->refresh();
+            $state = $export->getMetadataArray()[ExportContinuation::STATE_KEY];
+            self::assertSame([1, 100, 2], [$state['version'], $state['processed'], $state['next']]);
+            self::assertSame([], $this->stepQueue->messages);
+            self::assertSame($precision, ini_get('serialize_precision'));
+            self::assertSame($values, array_column($work->read('output-2'), 1));
+            self::assertTrue($this->stepQueue->runReserved($message, 2));
+            self::assertSame($precision, ini_get('serialize_precision'));
+            self::assertTrue($this->stepQueue->runReserved($message, 3));
+            self::assertCount(1, $this->stepQueue->messages);
+            self::assertSame($committed, hash_file('sha256', "$directory/output-1"));
+            $path = "$directory/output-2";
+            $ciphertext = file_get_contents($path);
+            $plain = Craft::$app->getSecurity()->decryptByKey($ciphertext);
+            $envelope = json_decode($plain, true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame($this->workDirectory($export) . '/output-2', $envelope['path']);
+            self::assertSame($values, array_column($envelope['value'], 1));
+            ini_set('serialize_precision', '-1');
+            if (!$volume) {
+                self::assertSame(0, $this->child($this->nextJob(), "$root/spool", '-'));
+            }
+            $this->drain($export);
+            $export->refresh();
+            self::assertDirectoryDoesNotExist($directory);
+            $bytes = $this->exports->getFileContent($export);
+            if (!$volume) {
+                \craft\helpers\FileHelper::createDirectory("$root/web/temp", 0700);
+                $download = new \Symfony\Component\Process\Process([
+                    PHP_BINARY, dirname(__DIR__) . '/Fixtures/Project/staging-worker.php', (string)$export->id, "$root/web", 'download',
+                ]);
+                self::assertSame($bytes, $download->mustRun()->getOutput());
+            }
+            $rows = json_decode($bytes, true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(5, $rows[0]['Value']);
+            self::assertSame(range(1, 100 + count($values)), array_column($rows, 'ID'));
+            self::assertEquals($values, array_column(array_slice($rows, 100), 'Value'));
+            self::assertTrue($this->exports->deleteExport($export->id));
+        } finally {
+            ini_set('serialize_precision', $previous);
+            ResumableExportSource::$values = [];
+            Craft::$app->set('volumes', $original);
+        }
+    }
+
+    public function testAuthenticatedEarlierPartAndExhaustedRetryStayBoundToTheirPath(): void
+    {
+        ResumableExportSource::$count = 101;
+        $export = $this->createExport('json');
+        self::assertTrue($this->exports->queueExportGeneration($export));
+        $this->step();
+        $this->step();
+        $directory = $this->workDirectory($export);
+        $work = new \lindemannrock\reportmanager\storage\ExportWorkStorage($export);
+        $path = "$directory/output-1";
+        $value = $work->read('output-1');
+        $bytes = Craft::$app->getSecurity()->encryptByKey(json_encode(
+            ['path' => $path, 'value' => $value], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
+        ));
+        file_put_contents($path, $bytes);
+        self::assertSame($value, $work->read('output-1'));
+        $this->step();
+        file_put_contents("$directory/output-2", $bytes);
+        try {
+            $work->read('output-2');
+            self::fail('Swapped part accepted.');
+        } catch (\RuntimeException $error) {
+            self::assertStringContainsString('identity mismatch', $error->getMessage());
+        }
+        $bytes[0] = $bytes[0] ^ "\x01";
+        file_put_contents($path, $bytes);
+        try {
+            $work->read('output-1');
+            self::fail('Altered ciphertext accepted.');
+        } catch (\RuntimeException $error) {
+            self::assertStringContainsString('authentication failed', $error->getMessage());
+        }
+        $message = array_shift($this->stepQueue->messages);
+        foreach ([1, 2, 3] as $attempt) {
+            self::assertSame($attempt === 3, $this->stepQueue->runReserved($message, $attempt));
+            $export->refresh();
+            self::assertSame($attempt === 3 ? 'failed' : 'processing', $export->status);
+            self::assertSame([], $this->stepQueue->messages);
+            self::assertFileDoesNotExist($export->filePath);
+        }
+        self::assertTrue($this->exports->deleteExport($export->id));
+        self::assertDirectoryDoesNotExist($directory);
+    }
+
     public function testTimeBudgetYieldsBeforeRowLimitAndBadRowStopsAfterThreeAttempts(): void
     {
         ResumableExportSource::$count = 4;

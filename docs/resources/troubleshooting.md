@@ -10,6 +10,14 @@ Check that your account **Language** is Norwegian Bokmål. Changing the formatti
 
 Open the submission in Formie and confirm that the row, related element, or upload is present. After updating Report Manager, generate a fresh export. Previously downloaded files and completed exports retain their original contents.
 
+## An amount looks rounded or a numeric export keeps retrying
+
+Compare the saved value in Craft with the raw CSV or JSON before opening it in a spreadsheet. A missing trailing zero can be a display difference. A changed amount, such as `123460` in place of `123456.78`, needs a fresh export.
+
+After updating Report Manager, restart long-running queue workers on every host. Recreate affected exports from the original inputs. Existing files, saved provider payloads and rows already committed by older workers keep their original values.
+
+If the problem continues, compare PHP’s `precision` and `serialize_precision` on the web and queue hosts. A locked, low `serialize_precision` can prevent a payload or work part from being saved accurately. Ask your host to allow round-trip serialization (`serialize_precision=-1`). For a custom source, check the values it returns and how the final writer formats numeric cells.
+
 ## Exports stay "Pending" and never complete
 
 **Quick checks:**

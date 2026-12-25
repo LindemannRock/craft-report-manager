@@ -11,6 +11,7 @@ namespace lindemannrock\reportmanager\records;
 use Craft;
 use craft\db\ActiveRecord;
 use craft\helpers\Json;
+use lindemannrock\reportmanager\storage\ExportJson;
 
 /**
  * Export Record
@@ -108,7 +109,7 @@ class ExportRecord extends ActiveRecord
      */
     public function setPayloadArray(array $payload): void
     {
-        $this->payload = $this->encodeJsonArray($payload);
+        $this->payload = $payload === [] ? null : ExportJson::encode($payload, provider: true);
     }
 
     /**

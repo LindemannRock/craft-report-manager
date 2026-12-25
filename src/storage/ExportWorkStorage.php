@@ -39,10 +39,10 @@ final class ExportWorkStorage
     {
         $path = $this->path($name);
         // Identity in the authenticated plaintext also prevents swapping parts.
-        $bytes = Craft::$app->getSecurity()->encryptByKey(json_encode(
-            ['path' => $path, 'value' => $value],
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
-        ));
+        $bytes = Craft::$app->getSecurity()->encryptByKey(ExportJson::encode([
+            'path' => $path,
+            'value' => $value,
+        ]));
         if ($this->storage->isVolume()) {
             $fs = $this->storage->filesystem();
             if (!$fs->directoryExists($this->prefix)) {

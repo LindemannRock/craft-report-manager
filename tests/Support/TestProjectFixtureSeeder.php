@@ -49,6 +49,10 @@ final readonly class TestProjectFixtureSeeder
     public function seed(): array
     {
         $sites = $this->seedSites();
+        foreach (['largeAmount', 'smallAmount'] as $handle) {
+            $number = new \craft\fields\Number(['name' => ucfirst($handle), 'handle' => $handle, 'decimals' => 2]);
+            $this->save(Craft::$app->getFields()->saveField($number), $number, 'number field');
+        }
         [$section, $entryType] = $this->seedSection($sites);
         $entry = $this->seedEntry($sites[0], $section, $entryType);
         $group = $this->seedCategoryGroup($sites);
@@ -111,7 +115,7 @@ final readonly class TestProjectFixtureSeeder
         $layout = new FieldLayout(['type' => Entry::class]);
         $tab = new FieldLayoutTab(['name' => 'Content']);
         $tab->setLayout($layout);
-        $tab->setElements([new EntryTitleField(['required' => true])]);
+        $tab->setElements([new EntryTitleField(['required' => true]), ...$this->amounts()]);
         $layout->setTabs([$tab]);
         $entryType->setFieldLayout($layout);
         $this->save($entries->saveEntryType($entryType), $entryType, 'entry type');
@@ -137,6 +141,13 @@ final readonly class TestProjectFixtureSeeder
         return [$section, $entryType];
     }
 
+    private function amounts(): array
+    {
+        return array_map(static fn(string $handle) => new \craft\fieldlayoutelements\CustomField(
+            Craft::$app->getFields()->getFieldByHandle($handle)
+        ), ['largeAmount', 'smallAmount']);
+    }
+
     private function seedEntry(Site $site, Section $section, EntryType $entryType): Entry
     {
         $entry = new Entry([
@@ -148,6 +159,7 @@ final readonly class TestProjectFixtureSeeder
             'title' => 'Report Fixture Entry',
             'slug' => 'report-fixture-entry',
         ]);
+        $entry->setFieldValues(['largeAmount' => 1234567890123.45, 'smallAmount' => 123456.78]);
         $this->save(
             Craft::$app->getElements()->saveElement($entry, runValidation: false, updateSearchIndex: false),
             $entry,
@@ -172,6 +184,12 @@ final readonly class TestProjectFixtureSeeder
             'handle' => 'reportFixtureCategories',
             'maxLevels' => 1,
         ]);
+        $layout = new FieldLayout(['type' => Category::class]);
+        $tab = new FieldLayoutTab(['name' => 'Content']);
+        $tab->setLayout($layout);
+        $tab->setElements($this->amounts());
+        $layout->setTabs([$tab]);
+        $group->setFieldLayout($layout);
         $group->setSiteSettings($settings);
         $this->save(Craft::$app->getCategories()->saveGroup($group), $group, 'category group');
 
@@ -183,6 +201,7 @@ final readonly class TestProjectFixtureSeeder
             'title' => 'Report Fixture Category',
             'slug' => 'report-fixture-category',
         ]);
+        $category->setFieldValues(['largeAmount' => 1234567890123.45, 'smallAmount' => 123456.78]);
         $this->save(
             Craft::$app->getElements()->saveElement($category, runValidation: false, updateSearchIndex: false),
             $category,
@@ -206,6 +225,12 @@ final readonly class TestProjectFixtureSeeder
             'handle' => 'reportFixtureForm',
             'defaultStatusId' => $status->id,
         ]);
+        $layout = new \verbb\formie\models\FieldLayout();
+        $layout->setPages([['label' => 'Details', 'rows' => [['fields' => [[
+            'uid' => \craft\helpers\StringHelper::UUID(), 'type' => \verbb\formie\fields\Number::class,
+            'label' => 'Amount', 'handle' => 'amount', 'decimals' => 2,
+        ]]]]]]);
+        $form->setFormLayout($layout);
         $this->save(Craft::$app->getElements()->saveElement($form, updateSearchIndex: false), $form, 'Formie form');
 
         for ($index = 0; $index < self::FORMIE_SUBMISSIONS; $index++) {
@@ -217,6 +242,7 @@ final readonly class TestProjectFixtureSeeder
                 'isIncomplete' => false,
                 'isSpam' => false,
             ]);
+            $submission->setFieldValue('amount', '123456.78');
             $this->save(
                 Craft::$app->getElements()->saveElement($submission, runValidation: false, updateSearchIndex: false),
                 $submission,

@@ -141,6 +141,10 @@ Event::on(
 
 ## Triggering an Export
 
+Return JSON-compatible values from `normalizePayload()`. New records preserve finite numbers in nested arrays when the queue worker loads the payload. Use strings for identifiers and fixed decimal text such as `'00123'` or `'12.50'`. Your choice of output format can still affect how the result displays.
+
+If the payload contains an invalid number such as `INF`, or PHP cannot encode it accurately, `createQueuedExport()` throws before saving a pending record. Correct the input or PHP configuration before retrying.
+
 From your plugin, create the export record and submit that exact record for generation:
 
 ```php

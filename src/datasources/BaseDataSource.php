@@ -319,6 +319,11 @@ abstract class BaseDataSource implements DataSourceInterface
             return '';
         }
 
+        if (is_float($value) && is_finite($value)) {
+            // Shortest round-trip decimal with a locale-independent point.
+            return sprintf('%.*H', -1, $value);
+        }
+
         if ($value instanceof DateTimeInterface) {
             return $this->formatExportDate($value);
         }
