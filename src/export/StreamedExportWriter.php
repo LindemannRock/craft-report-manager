@@ -9,6 +9,7 @@
 namespace lindemannrock\reportmanager\export;
 
 use lindemannrock\base\helpers\ExportHelper;
+use lindemannrock\reportmanager\storage\ExportStaging;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\StringCell;
 use OpenSpout\Common\Entity\Row;
@@ -46,21 +47,16 @@ final class StreamedExportWriter
 
     /**
      * @param string[] $headers Export column labels
-     * @param array{delimiter?: string, enclosure?: string, includeBom?: bool, sheetTitle?: string, tempDirectory?: string} $options
+     * @param array{delimiter?: string, enclosure?: string, includeBom?: bool, sheetTitle?: string} $options
      */
     public function __construct(
         private readonly string $format,
         array $headers,
+        private readonly ExportStaging $stage,
         private readonly array $options = [],
     ) {
         $this->headers = array_values(array_map('strval', $headers));
-        $tempPath = tempnam($options['tempDirectory'] ?? sys_get_temp_dir(), 'report-manager-export-');
-
-        if ($tempPath === false) {
-            throw new \RuntimeException('Unable to create a temporary export file.');
-        }
-
-        $this->tempPath = $tempPath;
+        $this->tempPath = $stage->allocate();
 
         try {
             match ($this->format) {
@@ -113,13 +109,14 @@ final class StreamedExportWriter
             default => throw new \LogicException("Unsupported export format: {$this->format}"),
         };
 
+        $this->stage->verify($this->tempPath);
         $this->finished = true;
 
         return $this->tempPath;
     }
 
     /**
-     * Release open resources and remove incomplete output.
+     * Release handles before the attempt removes output and writer scratch.
      */
     public function abort(): void
     {
@@ -136,10 +133,10 @@ final class StreamedExportWriter
             $this->xlsxWriter = null;
         }
 
-        $this->closeStream();
-
-        if (isset($this->tempPath) && is_file($this->tempPath)) {
-            @unlink($this->tempPath);
+        try {
+            $this->closeStream();
+        } catch (\Throwable) {
+            // The enclosing attempt owns final cleanup and preserves the primary error.
         }
     }
 
@@ -163,9 +160,7 @@ final class StreamedExportWriter
     private function openXlsx(): void
     {
         $xlsxOptions = new \OpenSpout\Writer\XLSX\Options();
-        if (isset($this->options['tempDirectory'])) {
-            $xlsxOptions->setTempFolder($this->options['tempDirectory']);
-        }
+        $xlsxOptions->setTempFolder($this->stage->directory);
         $this->xlsxWriter = new XlsxWriter($xlsxOptions);
         $this->xlsxWriter->openToFile($this->tempPath);
 

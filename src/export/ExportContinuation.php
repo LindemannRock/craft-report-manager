@@ -17,6 +17,7 @@ use lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
 use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\ReportManager;
+use lindemannrock\reportmanager\storage\ExportStaging;
 use lindemannrock\reportmanager\storage\ExportWorkStorage;
 
 /**
@@ -69,10 +70,15 @@ class ExportContinuation
     public function execute(int $id, int $sequence, $queue, callable $planFactory, callable $publish, ?callable $progressCallback = null): void
     {
         self::locked($id, function() use ($id, $sequence, $queue, $planFactory, $publish, $progressCallback): void {
-            $export = ExportRecord::findOne($id);
-            if ($export === null || (!$export->isPending() && !$export->isProcessing())) {
+            $export = Craft::$app->getDb()->usePrimary(fn() => ExportRecord::findOne($id));
+            if ($export === null) {
                 return;
             }
+            if (!$export->isPending() && !$export->isProcessing()) {
+                ExportStaging::tryRecover($export);
+                return;
+            }
+            ExportStaging::recover($export);
             $source = ReportManager::getInstance()->dataSources->getDataSource($export->dataSource);
             if (!$source instanceof ResumableDataSourceInterface || !$source::supportsExportContinuation()) {
                 throw new \RuntimeException('The export source no longer supports continuation.');
@@ -130,7 +136,9 @@ class ExportContinuation
                     $export->progress = max((int)$export->progress, $this->rowProgress($state));
                     break;
                 case 'assembly':
-                    $this->assemble($export, $plan, $state, $work, $publish, $started, $reportProgress);
+                    ExportStaging::run($export, function(ExportStaging $stage) use ($export, $plan, &$state, $work, $publish, $started, $reportProgress): void {
+                        $this->assemble($stage, $export, $plan, $state, $work, $publish, $started, $reportProgress);
+                    });
                     $export->progress = 99;
                     break;
                 case 'cleanup':
@@ -169,12 +177,13 @@ class ExportContinuation
     public static function fail(int $id, ?\Throwable $error, int $sequence): void
     {
         self::locked($id, static function() use ($id, $error, $sequence): void {
-            $export = ExportRecord::findOne($id);
+            $export = Craft::$app->getDb()->usePrimary(fn() => ExportRecord::findOne($id));
             if ($export !== null && ($export->isPending() || $export->isProcessing())) {
                 $state = $export->getMetadataArray()[self::STATE_KEY] ?? null;
                 if ($state !== null && $state['next'] > $sequence && $state['admitted'] >= $state['next']) {
                     return;
                 }
+                ExportStaging::tryRecover($export);
                 $export->status = ExportRecord::STATUS_FAILED;
                 $export->completedAt = new DateTime();
                 $export->errorMessage = $error instanceof \lindemannrock\reportmanager\exceptions\ExportStorageUnavailableException
@@ -268,14 +277,10 @@ class ExportContinuation
         $this->boundary('chunk');
     }
 
-    private function assemble(ExportRecord $export, array $plan, array &$state, ExportWorkStorage $work, callable $publish, float $started, ?callable $progressCallback): void
+    private function assemble(ExportStaging $stage, ExportRecord $export, array $plan, array &$state, ExportWorkStorage $work, callable $publish, float $started, ?callable $progressCallback): void
     {
-        $writer = null;
-        $path = null;
+        $writer = new StreamedExportWriter($plan['format'], $plan['headers'], $stage, $plan['writer']);
         try {
-            $writer = new StreamedExportWriter($plan['format'], $plan['headers'], array_merge($plan['writer'], [
-                'tempDirectory' => $work->prepareStaging(),
-            ]));
             for ($part = $state['firstOutput']; $part <= $state['lastOutput']; $part++) {
                 $this->requireTime($started, 300);
                 $writer->writeRows($work->read('output-' . $part));
@@ -291,11 +296,7 @@ class ExportContinuation
             $export->recordCount = $state['written'];
             $state['phase'] = 'cleanup';
         } finally {
-            $writer?->abort();
-            if ($path !== null) {
-                @unlink($path);
-            }
-            $work->clearStaging();
+            $writer->abort();
         }
     }
 

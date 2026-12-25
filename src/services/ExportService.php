@@ -31,6 +31,7 @@ use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\records\ReportRecord;
 use lindemannrock\reportmanager\ReportManager;
+use lindemannrock\reportmanager\storage\ExportStaging;
 use lindemannrock\reportmanager\storage\ExportStorage;
 use lindemannrock\reportmanager\storage\ExportWorkStorage;
 use yii\db\Expression;
@@ -59,6 +60,7 @@ class ExportService extends Component
     private const MAX_OBJECT_BASENAME_BYTES = 255;
 
     private ?string $_lastStorageError = null;
+    private ?ExportStaging $workbookStage = null;
 
     /**
      * @inheritdoc
@@ -722,14 +724,15 @@ class ExportService extends Component
 
             // Stream export data in bounded batches.
             $fieldHandles = $export->getFieldHandlesUsedArray();
-            $result = $this->generateStreamedEntityFile(
+            $result = ExportStaging::run($export, fn(ExportStaging $stage) => $this->generateStreamedEntityFile(
+                $stage,
                 $export,
                 $dataSource,
                 $export->entityId,
                 $fieldHandles,
                 $options,
                 $progressCallback,
-            );
+            ));
 
             // Update export record
             $export->filePath = $result['path'];
@@ -825,7 +828,10 @@ class ExportService extends Component
 
             $fileResult = match ($result->getType()) {
                 QueuedExportResult::TYPE_TABLE => $this->generateProviderTableFile($export, $result),
-                QueuedExportResult::TYPE_WORKBOOK => $this->generateProviderWorkbookFile($export, $result),
+                QueuedExportResult::TYPE_WORKBOOK => ExportStaging::run(
+                    $export,
+                    fn(ExportStaging $stage) => $this->generateProviderWorkbookFile($stage, $export, $result),
+                ),
                 QueuedExportResult::TYPE_FILES => $this->generateProviderZipFile($export, $result),
                 default => throw new \Exception("Unsupported queued export result type: {$result->getType()}"),
             };
@@ -876,6 +882,7 @@ class ExportService extends Component
      * @return array{path: string, size: int, recordCount: int}
      */
     private function generateStreamedEntityFile(
+        ExportStaging $stage,
         ExportRecord $export,
         DataSourceInterface $dataSource,
         int $entityId,
@@ -904,9 +911,10 @@ class ExportService extends Component
                 $entityId,
                 $fieldHandles,
                 $options,
-                function(array $headers, array $rows) use (&$writer, $export, $headerIdentifiers): void {
+                function(array $headers, array $rows) use (&$writer, $stage, $export, $headerIdentifiers): void {
                     if ($writer === null) {
                         $writer = $this->createStreamedWriter(
+                            $stage,
                             $export,
                             $this->normalizeOutputHeaders($headers, $headerIdentifiers),
                         );
@@ -926,13 +934,7 @@ class ExportService extends Component
                 throw new \RuntimeException('The export data source did not provide column headers.');
             }
 
-            $tempPath = $writer->finish();
-
-            try {
-                $file = $this->_writeExportTempFile($export, $tempPath);
-            } finally {
-                @unlink($tempPath);
-            }
+            $file = $this->_writeExportTempFile($export, $writer->finish());
 
             return [
                 'path' => $file['path'],
@@ -958,6 +960,7 @@ class ExportService extends Component
      * @return array{path: string, size: int, recordCount: int}
      */
     private function generateStreamedCombinedFile(
+        ExportStaging $stage,
         ExportRecord $export,
         DataSourceInterface $dataSource,
         array $entityIds,
@@ -970,7 +973,7 @@ class ExportService extends Component
             $dataSource, $entityIds, $fieldHandles, $labels,
         );
 
-        $writer = $this->createStreamedWriter($export, $allHeaders);
+        $writer = $this->createStreamedWriter($stage, $export, $allHeaders);
         $recordCount = 0;
 
         try {
@@ -1025,13 +1028,7 @@ class ExportService extends Component
                 );
             }
 
-            $tempPath = $writer->finish();
-
-            try {
-                $file = $this->_writeExportTempFile($export, $tempPath);
-            } finally {
-                @unlink($tempPath);
-            }
+            $file = $this->_writeExportTempFile($export, $writer->finish());
 
             return [
                 'path' => $file['path'],
@@ -1218,11 +1215,11 @@ class ExportService extends Component
      * @param ExportRecord $export Export record
      * @param string[] $headers Export column labels
      */
-    private function createStreamedWriter(ExportRecord $export, array $headers): StreamedExportWriter
+    private function createStreamedWriter(ExportStaging $stage, ExportRecord $export, array $headers): StreamedExportWriter
     {
         $settings = ReportManager::getInstance()->getSettings();
 
-        return new StreamedExportWriter($export->format, $headers, [
+        return new StreamedExportWriter($export->format, $headers, $stage, [
             'delimiter' => $settings->csvDelimiter,
             'enclosure' => $settings->csvEnclosure,
             'includeBom' => $settings->csvIncludeBom,
@@ -1380,7 +1377,7 @@ class ExportService extends Component
      * @param QueuedExportResult $result Provider result
      * @return array{path: string, size: int} File path and size
      */
-    private function generateProviderWorkbookFile(ExportRecord $export, QueuedExportResult $result): array
+    private function generateProviderWorkbookFile(ExportStaging $stage, ExportRecord $export, QueuedExportResult $result): array
     {
         if ($export->format !== 'xlsx') {
             throw new \Exception("Workbook export results require xlsx format, {$export->format} requested");
@@ -1413,14 +1410,24 @@ class ExportService extends Component
                 );
             }
 
-            $tempFile = $this->allocateProviderWorkbookTempFile();
-            if ($tempFile === false) {
+            // Keep the protected allocation hook scoped to this call, even on re-entry.
+            $previous = $this->workbookStage;
+            $this->workbookStage = $stage;
+            try {
+                $allocated = $this->allocateProviderWorkbookTempFile();
+            } finally {
+                $this->workbookStage = $previous;
+            }
+            if ($allocated === false) {
                 throw new \RuntimeException('Unable to create a temporary provider workbook file.');
             }
 
+            $stage->verify($allocated);
+            $tempFile = $allocated;
             $writer = $this->createProviderWorkbookWriter($spreadsheet);
             $this->saveProviderWorkbook($writer, $tempFile);
 
+            $stage->verify($tempFile);
             $content = $this->readProviderWorkbookTempFile($tempFile);
             if ($content === false) {
                 throw new \RuntimeException('Unable to read the temporary provider workbook file.');
@@ -1432,6 +1439,7 @@ class ExportService extends Component
         } finally {
             if (is_string($tempFile)) {
                 try {
+                    $stage->verify($tempFile);
                     $this->removeProviderWorkbookTempFile($tempFile);
                 } catch (\Throwable $exception) {
                     $cleanupFailures[] = $exception;
@@ -1478,7 +1486,7 @@ class ExportService extends Component
     /** Allocate the exact temporary file owned by one provider workbook generation. */
     protected function allocateProviderWorkbookTempFile(): string|false
     {
-        return tempnam(sys_get_temp_dir(), 'xlsx_');
+        return $this->workbookStage?->allocate() ?? false;
     }
 
     /** Create the XLSX writer for one provider workbook. */
@@ -1796,7 +1804,8 @@ class ExportService extends Component
                 $options['siteIds'] = $siteIds;
             }
 
-            $result = $this->generateStreamedCombinedFile(
+            $result = ExportStaging::run($export, fn(ExportStaging $stage) => $this->generateStreamedCombinedFile(
+                $stage,
                 $export,
                 $dataSource,
                 $entityIds,
@@ -1804,7 +1813,7 @@ class ExportService extends Component
                 $options,
                 $labels,
                 $progressCallback,
-            );
+            ));
 
             // Update export record
             $export->filePath = $result['path'];
@@ -1877,6 +1886,7 @@ class ExportService extends Component
                 }
             }
             try {
+                ExportStaging::recover($export);
                 (new ExportWorkStorage($export))->cleanup();
             } catch (\Throwable $exception) {
                 $this->_lastStorageError = $exception instanceof ExportStorageUnavailableException
@@ -1885,6 +1895,8 @@ class ExportService extends Component
                 $this->logWarning('Export work cleanup failed', ['id' => $id, 'error' => $exception->getMessage()]);
                 return false;
             }
+        } else {
+            ExportStaging::recover($export);
         }
 
         if (!$this->_deleteExportFile($export)) {

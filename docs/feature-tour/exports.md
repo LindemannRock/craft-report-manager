@@ -63,7 +63,15 @@ Every newly created export gets a record-specific stored object key, even when t
 
 For a volume record, Report Manager resolves the recorded UID for every later write, availability check, download, deletion, and retention run, then lets Craft apply that volume's current configured subpath. It never substitutes the currently selected volume or falls back to `exportPath`. If the recorded volume or its filesystem is unavailable, the operation fails with an actionable storage error and retries the same UID later, so restoring that exact volume restores access.
 
-Resumable exports also keep encrypted working objects beside the final file, in a directory owned by that export. Every worker must have access to the same captured storage and use the same Craft security key. For local storage across multiple hosts, mount the same persistent path on every host; otherwise use a shared Craft volume. Do not rotate the security key while resumable exports are pending or processing. Worker-local assembly files are disposable and are rebuilt on retry.
+### Running web and queue workers on different hosts
+
+A web request can start an export, a queue worker can build it, and another web instance can serve the download. Configure all three to use the same database, a Craft mutex shared across workers, the same Craft security key and access to the same durable export storage. The mutex must hold for the entire operation. Drain older workers before deploying changes to export handling.
+
+On a VPS or dedicated server, a persistent local directory works when every process sees the same absolute path and has the required access. Across hosts, mount that directory consistently or use a shared Craft volume. [Servd’s dedicated queue runner](https://servd.host/docs/dedicated-queue-runner) has its own filesystem.
+
+Resumable exports keep encrypted working objects beside the final file. Keep the security key stable through generation and cleanup. Each worker needs space in Craft’s temporary directory for its own private attempt, including uncompressed worksheet data and the finished file. Keep temporary storage outside the web root, accessible only to trusted processes. Workers sharing a temporary directory need the same filesystem identity. Separate temporary directories are fine. A retry rebuilds the file from saved work even if the first worker’s temporary disk has disappeared.
+
+If a worker stops abruptly, see [Recovering temporary files](../resources/troubleshooting.md#recovering-temporary-files) before removing any files.
 
 Craft Cloud's application filesystem is ephemeral, so its local paths—and volumes backed by local filesystems—are not durable export storage. Use a volume with Craft Cloud's **Cloud** filesystem type; see Craft's [local filesystem guidance](https://craftcms.com/docs/cloud/assets.html#local). The Export settings page evaluates config-file overrides before showing its colored warning. A valid non-local filesystem suppresses only that warning; it does not certify a third-party filesystem as compatible with Craft Cloud. An unavailable-volume error is shown separately and is never classified as a local fallback or durable storage.
 

@@ -56,7 +56,16 @@ Selection and final assembly are budgeted separately from row generation. A repe
 
 If a worker stops during a queued provider export or a custom source that runs in a single job, the next delivery checks whether another worker still owns the export. Once the worker has gone, Report Manager marks the interrupted export **Failed**. Generate a fresh export after checking the provider and worker logs. Completed files remain available through their original export records.
 
-Completed exports remove durable working objects automatically. Failed exports keep their owned working data until deletion or retention cleanup. If a worker is killed during assembly and another host completes the export, disposable files can remain in the first host's Craft temporary directory; clean those through that host's normal temporary-file maintenance after confirming no worker is using them. They are not needed to resume the export.
+## Recovering temporary files
+
+If a worker stops mid-export, first check **Utilities → Queue Manager**. Let a resumable job retry. A replacement worker can rebuild the file without the original temporary disk. An interrupted single-job export fails on redelivery so the provider won’t run twice. An interrupted immediate request has no queued retry.
+
+Report Manager removes its own temporary files on exit. A hard stop can leave private data in `report-manager-work-<export UID>` under that worker’s Craft temporary directory. A retry or deletion can reclaim recognized attempts under the export lock when the worker can reach them. Automatic retention uses the same deletion path. With retention disabled, delete unwanted records manually after checking the job and collecting any errors.
+
+- **Deletion failed.** Keep the export record. Check free space, directory ownership and permissions on the affected worker. The temporary root must resolve directly to a trusted directory and must not be world-writable. Private staging directories need mode `0700` and the output file needs `0600`. Restore the original worker’s access and retry deletion. Investigate unexpected files, links or a changed security key before removing anything.
+- **The worker used a separate disk.** Ephemeral storage can disappear when the platform tears it down. A different host cannot clean a detached persistent disk, even if it successfully finishes or deletes the export. Have the operator drain workers using that disk, confirm the exact export UID and attempt against the incident records, and remove only verified abandoned staging on that host. If ownership is uncertain, isolate the disk for review. Never follow links, sweep the whole temporary directory or rely on age alone.
+
+Leave provider input files, published downloads and encrypted `work-<export UID>` directories on export storage alone. Completed exports remove encrypted working data automatically. Failed exports retain it for deletion through Report Manager. Review the [worker setup](../feature-tour/exports.md#running-web-and-queue-workers-on-different-hosts) before restarting workers.
 
 ## A scheduled report fails with a foreign key error on `triggeredByUserId`
 

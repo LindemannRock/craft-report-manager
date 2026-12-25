@@ -16,6 +16,7 @@ use lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
 use lindemannrock\reportmanager\export\ExportContinuation;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\ReportManager;
+use lindemannrock\reportmanager\storage\ExportStaging;
 use yii\queue\RetryableJobInterface;
 
 /**
@@ -55,7 +56,7 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface, Reserv
         if ($attempt <= 3) {
             return;
         }
-        $export = ExportRecord::findOne($this->exportId);
+        $export = Craft::$app->getDb()->usePrimary(fn() => ExportRecord::findOne($this->exportId));
         if ($export !== null && (ExportContinuation::supports($export)
             || isset($export->getMetadataArray()[ExportContinuation::STATE_KEY]))) {
             throw new \RuntimeException(ExportContinuation::failureMessage());
@@ -70,7 +71,7 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface, Reserv
         if ($error instanceof QueueWorkBusyException) {
             return true;
         }
-        $export = ExportRecord::findOne($this->exportId);
+        $export = Craft::$app->getDb()->usePrimary(fn() => ExportRecord::findOne($this->exportId));
         if ($export === null || (!ExportContinuation::supports($export)
             && !isset($export->getMetadataArray()[ExportContinuation::STATE_KEY]))) {
             return false;
@@ -92,7 +93,7 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface, Reserv
      */
     public function execute($queue): void
     {
-        $export = ExportRecord::findOne($this->exportId);
+        $export = Craft::$app->getDb()->usePrimary(fn() => ExportRecord::findOne($this->exportId));
 
         if (!$export) {
             Craft::warning("Export #{$this->exportId} not found", 'report-manager');
@@ -125,9 +126,12 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface, Reserv
         }
 
         ExportContinuation::locked($this->exportId, function() use ($queue): void {
-            $export = ExportRecord::findOne($this->exportId);
+            $export = Craft::$app->getDb()->usePrimary(fn() => ExportRecord::findOne($this->exportId));
             if ($export === null) {
                 return;
+            }
+            if (!$export->isPending()) {
+                ExportStaging::tryRecover($export);
             }
             if ($export->isProcessing()) {
                 $export->status = ExportRecord::STATUS_FAILED;

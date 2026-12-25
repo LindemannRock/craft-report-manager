@@ -22,7 +22,6 @@ final class ExportWorkStorage
 {
     private ExportStorage $storage;
     private string $prefix;
-    private string $stagingDirectory;
 
     public function __construct(ExportRecord $export)
     {
@@ -34,7 +33,6 @@ final class ExportWorkStorage
             throw new \RuntimeException('Export work storage requires a captured object identity.');
         }
         $this->prefix = dirname($export->filePath) . '/work-' . $export->uid;
-        $this->stagingDirectory = Craft::$app->getPath()->getTempPath() . '/report-manager-work-' . $export->uid;
     }
 
     public function write(string $name, array $value): void
@@ -87,7 +85,6 @@ final class ExportWorkStorage
     /** Remove only the directory belonging to this captured export UID. */
     public function cleanup(): void
     {
-        $this->clearStaging();
         if ($this->storage->isVolume()) {
             $fs = $this->storage->filesystem();
             if ($fs->directoryExists($this->prefix)) {
@@ -95,22 +92,6 @@ final class ExportWorkStorage
             }
         } elseif (is_dir($this->prefix)) {
             FileHelper::removeDirectory($this->prefix);
-        }
-    }
-
-    /** Worker-local staging is disposable; no checkpoint ever refers to it. */
-    public function prepareStaging(): string
-    {
-        $this->clearStaging();
-        FileHelper::createDirectory($this->stagingDirectory, 0700);
-
-        return $this->stagingDirectory;
-    }
-
-    public function clearStaging(): void
-    {
-        if (is_dir($this->stagingDirectory)) {
-            FileHelper::removeDirectory($this->stagingDirectory);
         }
     }
 
