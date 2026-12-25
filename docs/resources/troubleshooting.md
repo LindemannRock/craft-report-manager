@@ -98,6 +98,8 @@ Turning cleanup off, or setting retention to `0`, cancels cleanup consumers and 
 
 ## An export cannot be deleted
 
+If someone chose **Process Immediately** in Quick Export, a delete request can report a storage error while the file is still being generated. Refresh **Exports** after generation finishes and retry only the rows that remain. If the pending export was deleted before generation started, no file is created and you can run Quick Export again.
+
 **Quick checks:**
 
 1. Read the error returned by the single or bulk delete action. A storage-permission or availability error is retryable.

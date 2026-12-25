@@ -14,7 +14,7 @@ Which formats are offered is controlled by the CSV / JSON / Excel toggles in **S
 
 ## How Generation Works
 
-Exports run through Craft's **queue**, not inline — so large exports don't tie up a web request:
+Saved reports and scheduled runs use Craft’s **queue**. Quick Export uses the queue by default. Here’s how a queued export runs.
 
 1. You trigger a report (**Generate Now**) or a scheduled run fires.
 2. Report Manager creates a **pending** export record and queues a job.
@@ -24,9 +24,17 @@ Exports run through Craft's **queue**, not inline — so large exports don't tie
 > [!TIP]
 > Make sure a queue worker is running (`queue/listen`, or a cron-driven `queue/run`). Without it, exports stay **pending**.
 
+### Process Immediately
+
+For a small **Quick Export**, turn on **Process Immediately** to generate the file during the web request. Keep the switch off for large exports so a web request timeout won’t interrupt generation.
+
+With **Separate Files**, each file runs independently. Check the success and failure counts on the Exports page before retrying. With **Combined File**, one file covers all selected sources. If someone deletes the pending export before generation starts, you’ll return to the list with an error.
+
+Once generation starts, deletion waits up to five seconds for that export. If it’s still busy, [retry deletion](../resources/troubleshooting.md#an-export-cannot-be-deleted) after generation finishes.
+
 ### Large built-in exports
 
-Formie, Craft Entries, and Craft Categories share a resumable pipeline for both separate and combined CSV, JSON, and XLSX exports. A large export passes through several queue jobs: selecting records, generating bounded groups of rows, assembling the file, and cleaning up. Its export record stays **Processing** across those jobs; a completed queue job does not necessarily mean the download is ready.
+Formie, Craft Entries, and Craft Categories share a resumable queue pipeline for both separate and combined CSV, JSON, and XLSX exports. A large export passes through several queue jobs: selecting records, generating bounded groups of rows, assembling the file, and cleaning up. Its export record stays **Processing** across those jobs; a completed queue job does not necessarily mean the download is ready.
 
 In **Utilities → Queue Manager**, the percentage is for the **whole export**, not just the current job. Each continuation starts at the last saved percentage and updates while generating rows and assembling the file. The export detail page shows saved progress, so it can briefly trail the active queue job. A retried step starts from its last saved checkpoint. Progress reaches 100% only after publication and cleanup finish.
 
@@ -40,7 +48,7 @@ Completed work is saved in the export's captured storage. An interrupted step ca
 
 | Status         | Meaning                                                      |
 | -------------- | ------------------------------------------------------------ |
-| **Pending**    | Queued, not yet started                                      |
+| **Pending**    | Created, waiting to start                                      |
 | **Processing** | Currently generating (shows a progress bar)                  |
 | **Completed**  | File written and ready to download                           |
 | **Failed**     | Generation failed — see the error message on the detail page |

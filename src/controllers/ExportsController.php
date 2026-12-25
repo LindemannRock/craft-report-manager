@@ -14,6 +14,7 @@ use craft\web\Controller;
 use craft\web\ServiceUnavailableHttpException;
 use lindemannrock\base\helpers\ExportHelper;
 use lindemannrock\reportmanager\exceptions\ExportStorageUnavailableException;
+use lindemannrock\reportmanager\export\ExportContinuation;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\records\ReportRecord;
 use lindemannrock\reportmanager\ReportManager;
@@ -316,7 +317,11 @@ class ExportsController extends Controller
             );
 
             if ($processImmediately) {
-                $plugin->exports->generateCombinedExport($export);
+                $export = $plugin->exports->generateImmediateExport($export->id, $export->uid);
+                if ($export === null) {
+                    $this->setSessionError(ExportContinuation::failureMessage());
+                    return $this->redirect('report-manager/exports');
+                }
 
                 if ($export->isCompleted()) {
                     $this->setSessionNotice(Craft::t('report-manager', 'Combined export generated successfully.'));
@@ -343,7 +348,6 @@ class ExportsController extends Controller
         }
 
         // Separate mode: one export per entity.
-        $exports = [];
         $successCount = 0;
         $failCount = 0;
 
@@ -361,12 +365,10 @@ class ExportsController extends Controller
                 ]
             );
 
-            $exports[] = $export;
-
             if ($processImmediately) {
-                $plugin->exports->generateExport($export);
+                $result = $plugin->exports->generateImmediateExport($export->id, $export->uid);
 
-                if ($export->isCompleted()) {
+                if ($result?->isCompleted()) {
                     $successCount++;
                 } else {
                     $failCount++;

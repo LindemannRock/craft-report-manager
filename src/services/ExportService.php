@@ -618,6 +618,53 @@ class ExportService extends Component
     }
 
     /**
+     * Run a newly created Quick Export and return only its persisted terminal result.
+     * Queue workers already own the lock and call the generators directly.
+     *
+     * @internal
+     * @since 5.7.0
+     */
+    public function generateImmediateExport(?int $id, ?string $uid): ?ExportRecord
+    {
+        if (!$id || !$uid) {
+            return null;
+        }
+
+        try {
+            return ExportContinuation::locked($id, function() use ($id, $uid): ?ExportRecord {
+                $read = fn() => Craft::$app->getDb()->usePrimary(fn() => $this->getExportById($id));
+                $export = $read();
+                if (!$export || $export->uid !== $uid || !$export->isPending() || $export->isProviderExport()) {
+                    return null;
+                }
+
+                if ($export->isCombinedExport()) {
+                    $this->generateCombinedExport($export);
+                } else {
+                    $this->generateExport($export);
+                }
+
+                $result = $read();
+                if (!$result || $result->uid !== $uid || (!$result->isCompleted() && !$result->isFailed())) {
+                    return null;
+                }
+
+                return $result;
+            });
+        } catch (\Throwable $error) {
+            $this->logWarning('Could not confirm immediate export generation', ['id' => $id, 'error' => $error->getMessage()]);
+            return null;
+        }
+    }
+
+    private function saveStandardGeneration(ExportRecord $export, ?array $attributes = null): void
+    {
+        if (!$export->save($attributes === null, $attributes)) {
+            throw new \RuntimeException(ExportContinuation::failureMessage());
+        }
+    }
+
+    /**
      * Generate an export
      *
      * @param ExportRecord $export Export record
@@ -634,12 +681,12 @@ class ExportService extends Component
         $export->status = ExportRecord::STATUS_PROCESSING;
         $export->startedAt = new DateTime();
         $export->progress = max(1, (int)$export->progress);
-        $export->save();
 
         try {
+            $this->saveStandardGeneration($export);
             $storage = $this->_requireStorageForExport($export);
             $this->prepareExportFilePath($export, $storage, $preserveCompletedPath);
-            $export->save(false, ['uid', 'filePath']);
+            $this->saveStandardGeneration($export, ['uid', 'filePath']);
 
             // Get data source
             $dataSource = ReportManager::getInstance()->dataSources->getDataSource($export->dataSource);
@@ -691,7 +738,7 @@ class ExportService extends Component
             $export->status = ExportRecord::STATUS_COMPLETED;
             $export->progress = 100;
             $export->completedAt = new DateTime();
-            $export->save();
+            $this->saveStandardGeneration($export);
 
             $this->logInfo('Export generated successfully', [
                 'id' => $export->id,
@@ -1159,7 +1206,7 @@ class ExportService extends Component
         }
 
         $export->progress = $progress;
-        $export->save(false, ['progress']);
+        $this->saveStandardGeneration($export, ['progress']);
         if ($progressCallback !== null) {
             $progressCallback($progress);
         }
@@ -1704,12 +1751,12 @@ class ExportService extends Component
         $export->status = ExportRecord::STATUS_PROCESSING;
         $export->startedAt = new DateTime();
         $export->progress = max(1, (int)$export->progress);
-        $export->save();
 
         try {
+            $this->saveStandardGeneration($export);
             $storage = $this->_requireStorageForExport($export);
             $this->prepareExportFilePath($export, $storage, $preserveCompletedPath);
-            $export->save(false, ['uid', 'filePath']);
+            $this->saveStandardGeneration($export, ['uid', 'filePath']);
 
             $dataSource = ReportManager::getInstance()->dataSources->getDataSource($export->dataSource);
 
@@ -1766,7 +1813,7 @@ class ExportService extends Component
             $export->status = ExportRecord::STATUS_COMPLETED;
             $export->progress = 100;
             $export->completedAt = new DateTime();
-            $export->save();
+            $this->saveStandardGeneration($export);
 
             $this->logInfo('Combined export generated successfully', [
                 'id' => $export->id,
@@ -1813,7 +1860,7 @@ class ExportService extends Component
     private function deleteLockedExport(int $id): bool
     {
         $this->_lastStorageError = null;
-        $export = $this->getExportById($id);
+        $export = Craft::$app->getDb()->usePrimary(fn() => $this->getExportById($id));
 
         if (!$export) {
             return false;
