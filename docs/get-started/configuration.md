@@ -73,6 +73,10 @@ A valid, successfully resolved non-local filesystem suppresses only this local-s
 
 All volume operations use the Craft volume wrapper, so Craft applies the recorded volume's configured subpath exactly once. Report Manager does not persist that subpath separately.
 
+Keep the export directory private. For Craft’s built-in **Local** filesystem, disable public URLs. Local publication requires private files (mode `0600`), a stable file identity across a rename and permission to create, read, rename and remove files in the destination directory. Run the web and queue processes as the same filesystem user. Budget for a full temporary copy beside any earlier output, in addition to the worker’s temporary files and encrypted work.
+
+For other volumes, use a private location with reliable existence and size checks. The adapter must finish writing before it returns and expose the stored size promptly. Report Manager makes up to three checks, with a total of 200 ms of waiting between them. A retry may also need to stream the stored file back for comparison. Allow for read requests, network time and transfer costs. A matching size alone cannot detect every kind of corruption.
+
 Legacy relative-path rows without proven volume ownership remain **Unresolved storage**. They stay listed, but cannot be downloaded, deleted, or removed by retention until an administrator proves and assigns the exact volume. Report Manager does not search for, relocate, copy, rewrite, or infer ownership of historical objects. See [Upgrading pre-release export storage records](../resources/troubleshooting.md#upgrading-pre-release-export-storage-records).
 
 ```php

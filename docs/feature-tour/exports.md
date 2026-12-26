@@ -65,6 +65,14 @@ Every newly created export gets a record-specific stored object key, even when t
 
 For a volume record, Report Manager resolves the recorded UID for every later write, availability check, download, deletion, and retention run, then lets Craft apply that volume's current configured subpath. It never substitutes the currently selected volume or falls back to `exportPath`. If the recorded volume or its filesystem is unavailable, the operation fails with an actionable storage error and retries the same UID later, so restoring that exact volume restores access.
 
+### When a download becomes available
+
+Report Manager checks the stored size against the generated file before marking an export **Completed**. A resumable job checks again when it removes its working files. If a transfer stops or the volume cannot confirm the size, the download stays unavailable. An object you can see in the storage console may still be incomplete.
+
+For a local path or Craft’s built-in Local filesystem, the worker writes a private file alongside the destination. It checks that file before renaming it and verifies the result. An interrupted retry can leave both the previous file and a temporary copy on disk.
+
+On other volumes, an interrupted upload may have reached storage even if the worker received no response. A resumable job can reuse that object only if its bytes match the regenerated file. If the worker cannot confirm a match, [request a fresh export](../resources/troubleshooting.md#an-export-stops-at-99-or-the-stored-file-is-short). The new export has its own storage key.
+
 ### Running web and queue workers on different hosts
 
 A web request can start an export, a queue worker can build it, and another web instance can serve the download. Configure all three to use the same database, a Craft mutex shared across workers, the same Craft security key and access to the same durable export storage. The mutex must hold for the entire operation. Drain older workers before deploying changes to export handling.

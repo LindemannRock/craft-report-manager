@@ -15,6 +15,7 @@ use lindemannrock\reportmanager\export\OutputFault;
 use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\services\DataSourcesService;
+use lindemannrock\reportmanager\storage\PublicationFault;
 use lindemannrock\reportmanager\tests\Stubs\ResumableExportSource;
 use lindemannrock\reportmanager\tests\Support\ControlledExportContinuation;
 use lindemannrock\reportmanager\tests\Support\ControlledExportService;
@@ -537,6 +538,201 @@ class ResumableExportGenerationTest extends TestCase
         self::assertSame('failed', ExportRecord::findOne($export->id)->status);
         self::assertFileDoesNotExist($export->filePath);
         self::assertTrue($this->exports->deleteExport((int)$export->id));
+    }
+
+    public function testSuppressedVolumeRenameCannotAcceptSameSizedOlderTarget(): void
+    {
+        $original = Craft::$app->getVolumes();
+        $fs = new \craft\fs\Local(['path' => $this->directory]);
+        $volume = $this->getMockBuilder(\craft\models\Volume::class)
+            ->setConstructorArgs([['uid' => '__rm_test_rename', 'subpath' => 'nested']])
+            ->onlyMethods(['getFs', 'renameFile'])->getMock();
+        $volume->method('getFs')->willReturn($fs);
+        $moves = 0;
+        $volume->method('renameFile')->willReturnCallback(
+            static function(string $from, string $to) use ($fs, &$moves): void {
+                if (++$moves !== 2) {
+                    $fs->renameFile("nested/$from", "nested/$to");
+                }
+            }
+        );
+        $volumes = $this->createMock(\craft\services\Volumes::class);
+        $volumes->method('getVolumeByUid')->willReturn($volume);
+        Craft::$app->set('volumes', $volumes);
+        $this->settings()->exportVolumeUid = $volume->uid;
+        try {
+            $export = $this->createExport('json');
+            $job = $this->assemblyJob($export);
+            ControlledExportContinuation::$interruptAt = 'publication';
+            $this->assertPublicationStopped($job, $export);
+            $path = "$this->directory/nested/$export->filePath";
+            $previous = file_get_contents($path);
+            $inode = fileinode($path);
+            $this->assertPublicationStopped($job, $export);
+            self::assertSame(2, $moves);
+            self::assertSame($inode, fileinode($path));
+            self::assertSame($previous, file_get_contents($path));
+            self::assertSame([], glob(dirname($path) . '/.rm-*.part'));
+            $job->execute($this->stepQueue);
+            $this->drain($export);
+            self::assertNotSame($inode, fileinode($path));
+            self::assertSame($previous, file_get_contents($path));
+            self::assertSame(0600, fileperms($path) & 0777);
+            self::assertTrue($this->exports->deleteExport($export->id));
+        } finally {
+            Craft::$app->set('volumes', $original);
+        }
+    }
+
+    public function testCheckpointAcknowledgementLossPreservesPublishedResult(): void
+    {
+        $export = $this->createExport('json');
+        $job = $this->assemblyJob($export);
+        $lost = [];
+        $fault = static function($event) use (&$lost, $export): void {
+            $row = $event->sender;
+            $phase = $row->getMetadataArray()[ExportContinuation::STATE_KEY]['phase'] ?? '';
+            if ($export->uid === $row->uid && in_array($phase, ['cleanup', 'done'], true) && !isset($lost[$phase])) {
+                $lost[$phase] = true;
+                throw new \RuntimeException('Checkpoint acknowledgement lost.');
+            }
+        };
+        \yii\base\Event::on(ExportRecord::class, ExportRecord::EVENT_AFTER_UPDATE, $fault);
+        try {
+            $job->execute($this->stepQueue);
+            $this->drain($export);
+            self::assertSame(['cleanup', 'done'], array_keys($lost));
+            self::assertCount(205, json_decode(file_get_contents($export->filePath), true, flags: JSON_THROW_ON_ERROR));
+        } finally {
+            \yii\base\Event::off(ExportRecord::class, ExportRecord::EVENT_AFTER_UPDATE, $fault);
+        }
+    }
+
+    private function assemblyJob(ExportRecord $export): GenerateExportJob
+    {
+        self::assertTrue($this->exports->queueExportGeneration($export));
+        do {
+            $this->step();
+            self::assertTrue($export->refresh());
+        } while ($export->getMetadataArray()[ExportContinuation::STATE_KEY]['phase'] !== 'assembly');
+
+        return $this->nextJob();
+    }
+
+    private function assertPublicationStopped(GenerateExportJob $job, ExportRecord $export): void
+    {
+        $failure = null;
+        try {
+            $job->execute($this->stepQueue);
+        } catch (\RuntimeException $error) {
+            $failure = $error;
+        }
+        self::assertNotNull($failure, 'Unexpected publication success.');
+        self::assertTrue($job->canRetry(1, $failure));
+        self::assertTrue($export->refresh());
+        self::assertTrue($export->isProcessing());
+        self::assertNull($this->exports->getDownloadUrl($export));
+    }
+
+    public function testLocalReplayProtectsPreviousOutputUntilVerifiedReplacement(): void
+    {
+        $export = $this->createExport('json');
+        $job = $this->assemblyJob($export);
+        ControlledExportContinuation::$interruptAt = 'publication';
+        $this->assertPublicationStopped($job, $export);
+        $before = file_get_contents($export->filePath);
+        self::assertCount(205, json_decode($before, true, flags: JSON_THROW_ON_ERROR));
+        $inode = fileinode($export->filePath);
+        foreach (['eof', 'stall', 'error', 'flush', 'close', 'rename', 'quota'] as $mode) {
+            PublicationFault::$mode = $mode;
+            try {
+                $this->assertPublicationStopped($job, $export);
+            } finally {
+                PublicationFault::$mode = null;
+            }
+            self::assertSame($before, file_get_contents($export->filePath));
+            self::assertSame($inode, fileinode($export->filePath));
+            self::assertSame([], glob("$this->directory/.rm-*.part"));
+        }
+        PublicationFault::$mode = 'short';
+        try {
+            $job->execute($this->stepQueue);
+        } finally {
+            PublicationFault::$mode = null;
+        }
+        self::assertNotSame($inode, fileinode($export->filePath));
+        self::assertSame($before, file_get_contents($export->filePath));
+        $this->drain($export);
+    }
+
+    public function testCleanupRetryChecksDestinationBeforeDiscardingWork(): void
+    {
+        $export = $this->createExport('json');
+        $this->assemblyJob($export)->execute($this->stepQueue);
+        $job = $this->nextJob();
+        $bytes = file_get_contents($export->filePath);
+        $hidden = $export->filePath . '.hidden';
+        rename($export->filePath, $hidden);
+        try {
+            $this->assertPublicationStopped($job, $export);
+            self::assertDirectoryExists($this->workDirectory($export));
+        } finally {
+            rename($hidden, $export->filePath);
+        }
+        $job->execute($this->stepQueue);
+        $this->assertCompleted($export);
+        self::assertSame($bytes, file_get_contents($export->filePath));
+    }
+
+    public static function uncertainTransfers(): iterable
+    {
+        yield ['absent'];
+        yield ['short'];
+        yield ['different'];
+        yield ['identical'];
+    }
+
+    #[DataProvider('uncertainTransfers')]
+    public function testReplayOnlyReusesIdenticalVolumeBytes(string $mode): void
+    {
+        $original = Craft::$app->getVolumes();
+        $fs = new \lindemannrock\reportmanager\tests\Support\ExportFaultFilesystem(['path' => $this->directory]);
+        $volume = new \lindemannrock\reportmanager\tests\Stubs\StubExportVolume($fs, [
+            'uid' => '__rm_test_replay', 'handle' => '__rm_test_replay', 'name' => 'Replay', 'subpath' => 'nested',
+        ]);
+        $volumes = $this->createMock(\craft\services\Volumes::class);
+        $volumes->method('getVolumeByUid')->willReturn($volume);
+        Craft::$app->set('volumes', $volumes);
+        $this->settings()->exportVolumeUid = $volume->uid;
+        try {
+            $export = $this->createExport('json');
+            $job = $this->assemblyJob($export);
+            $fs->attempts = 0;
+            $fs->outcome = $mode;
+            $this->assertPublicationStopped($job, $export);
+            $path = "$this->directory/nested/$export->filePath";
+            $before = is_file($path) ? file_get_contents($path) : null;
+            if ($mode === 'short') {
+                self::assertSame(3, strlen($before));
+            } elseif ($mode === 'absent') {
+                self::assertNull($before);
+            } elseif ($mode === 'different') {
+                self::assertStringEndsWith('!', $before);
+            }
+            $fs->outcome = null;
+            if ($mode === 'identical') {
+                $job->execute($this->stepQueue);
+                $this->drain($export);
+                self::assertCount(205, json_decode($before, true, flags: JSON_THROW_ON_ERROR));
+            } else {
+                $this->assertPublicationStopped($job, $export);
+            }
+            self::assertSame(1, $fs->attempts);
+            self::assertSame($before, is_file($path) ? file_get_contents($path) : null);
+            self::assertTrue($this->exports->deleteExport((int)$export->id));
+        } finally {
+            Craft::$app->set('volumes', $original);
+        }
     }
 
     public function testCapturedVolumeSurvivesStorageAndPublicationFailures(): void

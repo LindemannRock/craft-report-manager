@@ -59,3 +59,4 @@ require_once $baseBootstrap;
 \lindemannrock\base\testing\bootstrap($boundary->projectRoot);
 
 require_once __DIR__ . '/Support/OutputFault.php';
+require_once __DIR__ . '/Support/PublicationFault.php';

@@ -21,6 +21,7 @@ use lindemannrock\reportmanager\events\RegisterDataSourcesEvent;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\ReportManager;
 use lindemannrock\reportmanager\services\DataSourcesService;
+use lindemannrock\reportmanager\storage\PublicationFault;
 use lindemannrock\reportmanager\tests\Stubs\StubLargeExportDataSource as Source;
 use lindemannrock\reportmanager\tests\TestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -105,7 +106,23 @@ final class ImmediateExportDeletionTest extends TestCase
             }
             $attempt = [count(Source::$exportRequests), $this->deleteFromPeer($operation, $id)];
         };
-        $result = $this->submit($mode, ExportRecord::EVENT_AFTER_UPDATE, $observe);
+        $heldAtPromotion = null;
+        PublicationFault::$beforeRename = function(string $part, string $target) use (&$id, &$heldAtPromotion): void {
+            $name = 'report-manager-export-' . $id;
+            $heldAtPromotion = !$this->peerMutex->acquire($name);
+            if (!$heldAtPromotion) {
+                $this->peerMutex->release($name);
+            }
+            self::assertFileDoesNotExist($target);
+            self::assertSame(dirname($part), dirname($target));
+            self::assertSame(0600, fileperms($part) & 0777);
+        };
+        try {
+            $result = $this->submit($mode, ExportRecord::EVENT_AFTER_UPDATE, $observe);
+        } finally {
+            PublicationFault::$beforeRename = null;
+        }
+        self::assertTrue($heldAtPromotion);
         self::assertSame([1, false], $attempt);
         self::assertTrue($heldAtCompletion);
         self::assertNotNull($result->notice);

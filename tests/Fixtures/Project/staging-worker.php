@@ -142,6 +142,9 @@ namespace {
         return;
     }
     $export = ExportRecord::findOne((int)$id);
+    if ($event === 'publication') {
+        \lindemannrock\reportmanager\storage\PublicationFault::$mode = 'interrupt';
+    }
     if ($event === 'immediate' || $event === 'rows') {
         Event::on(ExportRecord::class, ExportRecord::EVENT_AFTER_UPDATE, static function($event): void {
             if ($event->sender->progress > 1 && $event->sender->isProcessing()) {

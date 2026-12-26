@@ -18,6 +18,16 @@ After updating Report Manager, restart long-running queue workers on every host.
 
 If the problem continues, compare PHP’s `precision` and `serialize_precision` on the web and queue hosts. A locked, low `serialize_precision` can prevent Report Manager from writing a payload, a work part or a standard JSON file accurately. In that case the export can fail even if an earlier queue step succeeded. Ask your host to allow round-trip serialization (`serialize_precision=-1`). If a custom JSON export reports that it cannot verify object precision, ask the source developer to return plain arrays or `stdClass` objects and check the amounts inside them. Then generate a fresh export.
 
+## An export stops at 99% or the stored file is short
+
+Open the export details and check the recorded storage location. A worker can finish generating a file and still fail to store it. Changing the default location affects new exports only.
+
+- **Local storage** — Check free space, quota and file size limits on both the worker and the destination. Confirm the worker can create a private file and rename it in the destination directory. Leave hidden `.rm-*.part` files in place for the export’s retry or deletion.
+- **Craft volume** — Check the recorded volume’s subpath and the provider logs. Confirm that a newly written file is visible with the correct size. For Craft’s built-in Local filesystem, also check that public URLs are disabled.
+- **After an interruption** — Let pending retries finish. If the export fails, keep the record and logs while you investigate. A previous upload can still exist. Avoid overwriting it or moving files by hand. Once storage is healthy, request a new export. Review retention before deleting the failed record, since deletion also targets its recorded file.
+
+Updating workers leaves older completed files unchanged. If the downloaded byte count differs from the size in the export details, regenerate the export from its original source.
+
 ## A provider workbook fails or an older XLSX won’t open
 
 If you see “Unable to read the temporary provider workbook file,” check free space, disk quotas and file size limits for Craft’s temporary directory on the queue worker. The worker needs room for the whole workbook even when the destination is a volume. Check the worker log for ZIP or file read errors.

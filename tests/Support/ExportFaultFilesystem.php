@@ -18,14 +18,29 @@ use craft\fs\Local;
 class ExportFaultFilesystem extends Local
 {
     public bool $failPublication = false;
+    public ?string $outcome = null;
+    public int $attempts = 0;
     public bool $failCleanup = false;
 
     public function writeFileFromStream(string $path, $stream, array $config = []): void
     {
-        if ($this->failPublication) {
+        $this->attempts++;
+        if ($this->outcome === 'absent') {
+            throw new \RuntimeException('No acknowledgement.');
+        }
+        if (in_array($this->outcome, ['short', 'different'], true)) {
+            $bytes = stream_get_contents($stream);
+            file_put_contents($this->getRootPath() . '/' . $path, $this->outcome === 'short'
+                ? substr($bytes, 0, 3) : substr($bytes, 0, -1) . '!');
+            if ($this->outcome === 'short') {
+                return;
+            }
+        } else {
+            parent::writeFileFromStream($path, $stream, $config);
+        }
+        if ($this->failPublication || $this->outcome !== null) {
             throw new \RuntimeException('Controlled publication failure.');
         }
-        parent::writeFileFromStream($path, $stream, $config);
     }
 
     public function deleteDirectory(string $path): void

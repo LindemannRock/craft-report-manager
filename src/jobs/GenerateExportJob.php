@@ -16,6 +16,7 @@ use lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
 use lindemannrock\reportmanager\export\ExportContinuation;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\ReportManager;
+use lindemannrock\reportmanager\storage\ExportPublication;
 use lindemannrock\reportmanager\storage\ExportStaging;
 use yii\queue\RetryableJobInterface;
 
@@ -140,6 +141,7 @@ class GenerateExportJob extends BaseJob implements RetryableJobInterface, Reserv
                 if (!$export->save(false, ['status', 'completedAt', 'errorMessage'])) {
                     throw new \RuntimeException('Unable to persist export failure.');
                 }
+                ExportPublication::recover($export);
                 throw new \RuntimeException($export->errorMessage);
             }
             $this->generateSingleJobExport($queue, $export);

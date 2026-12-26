@@ -31,6 +31,7 @@ use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\records\ReportRecord;
 use lindemannrock\reportmanager\ReportManager;
+use lindemannrock\reportmanager\storage\ExportPublication;
 use lindemannrock\reportmanager\storage\ExportStaging;
 use lindemannrock\reportmanager\storage\ExportStorage;
 use lindemannrock\reportmanager\storage\ExportWorkStorage;
@@ -659,11 +660,44 @@ class ExportService extends Component
         }
     }
 
-    private function saveStandardGeneration(ExportRecord $export, ?array $attributes = null): void
+    /** Only the historical missing local file case can rebuild a completed path. */
+    private function canStartGeneration(ExportRecord $export): bool
+    {
+        if ($export->isCompleted() && ($export->storageType !== ExportStorage::TYPE_LOCAL || $this->fileExists($export))) {
+            return false;
+        }
+
+        return Craft::$app->getDb()->usePrimary(fn() => ExportRecord::find()->where([
+            'id' => $export->id, 'uid' => $export->uid, 'status' => $export->status,
+        ])->exists());
+    }
+
+    private function saveGeneration(ExportRecord $export, ?array $attributes = null): void
     {
         if (!$export->save($attributes === null, $attributes)) {
             throw new \RuntimeException(ExportContinuation::failureMessage());
         }
+    }
+
+    /** Never write failure over a committed completion after a lost acknowledgement. */
+    private function reconcileGeneration(ExportRecord $export, \Throwable $error): bool
+    {
+        $uid = $export->uid;
+        $path = $export->filePath;
+        $size = $export->fileSize;
+        $completing = $export->isCompleted();
+        if (!Craft::$app->getDb()->usePrimary(fn() => $export->refresh()) || $export->uid !== $uid) {
+            throw $error;
+        }
+        if ($export->isCompleted()) {
+            return $completing && $export->filePath === $path && $export->fileSize === $size;
+        }
+        $export->status = ExportRecord::STATUS_FAILED;
+        $export->errorMessage = $error->getMessage();
+        $export->completedAt = new DateTime();
+        $this->saveGeneration($export, ['status', 'errorMessage', 'completedAt']);
+
+        return false;
     }
 
     /**
@@ -678,6 +712,9 @@ class ExportService extends Component
     {
         $this->normalizeStoredDateSelection($export);
         $preserveCompletedPath = $export->isCompleted();
+        if (!$this->canStartGeneration($export)) {
+            return false;
+        }
 
         // Update status to processing
         $export->status = ExportRecord::STATUS_PROCESSING;
@@ -685,10 +722,10 @@ class ExportService extends Component
         $export->progress = max(1, (int)$export->progress);
 
         try {
-            $this->saveStandardGeneration($export);
+            $this->saveGeneration($export);
             $storage = $this->_requireStorageForExport($export);
             $this->prepareExportFilePath($export, $storage, $preserveCompletedPath);
-            $this->saveStandardGeneration($export, ['uid', 'filePath']);
+            $this->saveGeneration($export, ['uid', 'filePath']);
 
             // Get data source
             $dataSource = ReportManager::getInstance()->dataSources->getDataSource($export->dataSource);
@@ -738,10 +775,11 @@ class ExportService extends Component
             $export->filePath = $result['path'];
             $export->fileSize = $result['size'];
             $export->recordCount = $result['recordCount'];
+            ExportPublication::finish($export);
             $export->status = ExportRecord::STATUS_COMPLETED;
             $export->progress = 100;
             $export->completedAt = new DateTime();
-            $this->saveStandardGeneration($export);
+            $this->saveGeneration($export);
 
             $this->logInfo('Export generated successfully', [
                 'id' => $export->id,
@@ -752,10 +790,9 @@ class ExportService extends Component
 
             return true;
         } catch (\Throwable $e) {
-            $export->status = ExportRecord::STATUS_FAILED;
-            $export->errorMessage = $e->getMessage();
-            $export->completedAt = new DateTime();
-            $export->save();
+            if ($this->reconcileGeneration($export, $e)) {
+                return true;
+            }
 
             $this->logError('Export generation failed', [
                 'id' => $export->id,
@@ -777,12 +814,14 @@ class ExportService extends Component
     public function generateQueuedExport(ExportRecord $export, ?callable $progressCallback = null): bool
     {
         $preserveCompletedPath = $export->isCompleted();
+        if (!$this->canStartGeneration($export)) {
+            return false;
+        }
         $export->status = ExportRecord::STATUS_PROCESSING;
         $export->startedAt = new DateTime();
         $export->progress = max(1, (int) $export->progress);
-        $export->save();
-
         try {
+            $this->saveGeneration($export);
             $storage = $this->_requireStorageForExport($export);
 
             if (empty($export->providerHandle)) {
@@ -808,7 +847,7 @@ class ExportService extends Component
             $export->format = $format;
             $export->filename = $this->ensureFilenameExtension($export->filename, $format);
             $this->prepareExportFilePath($export, $storage, $preserveCompletedPath);
-            $export->save();
+            $this->saveGeneration($export);
 
             $context = new QueuedExportContext(
                 $export,
@@ -840,10 +879,11 @@ class ExportService extends Component
             $export->fileSize = $fileResult['size'];
             $export->recordCount = $result->getRecordCount();
             $export->setWarningsArray($result->getWarnings());
+            ExportPublication::finish($export);
             $export->status = ExportRecord::STATUS_COMPLETED;
             $export->progress = 100;
             $export->completedAt = new DateTime();
-            $export->save();
+            $this->saveGeneration($export);
 
             $this->logInfo('Queued provider export generated successfully', [
                 'id' => $export->id,
@@ -855,10 +895,9 @@ class ExportService extends Component
 
             return true;
         } catch (\Throwable $e) {
-            $export->status = ExportRecord::STATUS_FAILED;
-            $export->errorMessage = $e->getMessage();
-            $export->completedAt = new DateTime();
-            $export->save();
+            if ($this->reconcileGeneration($export, $e)) {
+                return true;
+            }
 
             $this->logError('Queued provider export generation failed', [
                 'id' => $export->id,
@@ -1203,7 +1242,7 @@ class ExportService extends Component
         }
 
         $export->progress = $progress;
-        $this->saveStandardGeneration($export, ['progress']);
+        $this->saveGeneration($export, ['progress']);
         if ($progressCallback !== null) {
             $progressCallback($progress);
         }
@@ -1236,47 +1275,21 @@ class ExportService extends Component
      */
     private function _writeExportTempFile(ExportRecord $export, string $tempPath): array
     {
-        $size = filesize($tempPath);
+        return $this->publish($export, $tempPath, true);
+    }
 
-        if ($size === false) {
-            throw new \RuntimeException('Unable to determine the generated export file size.');
-        }
-
+    /** @return array{path: string, size: int} */
+    private function publish(ExportRecord $export, string $source, bool $file): array
+    {
         $storage = $this->_requireStorageForExport($export);
-
-        if ($storage->isVolume()) {
-            $volumePath = $export->filePath;
-            $stream = fopen($tempPath, 'rb');
-
-            if ($stream === false) {
-                throw new \RuntimeException('Unable to open the generated export file for storage.');
+        try {
+            return ExportPublication::publish($export, $storage, $source, $file);
+        } catch (\Throwable $error) {
+            if ($storage->isVolume()) {
+                throw $this->_storageOperationFailed('publish', $error);
             }
-
-            try {
-                $storage->filesystem()->writeFileFromStream($volumePath, $stream);
-            } catch (\Throwable $exception) {
-                throw $this->_storageOperationFailed('write stream', $exception);
-            } finally {
-                fclose($stream);
-            }
-
-            return [
-                'path' => $volumePath,
-                'size' => $size,
-            ];
+            throw $error;
         }
-
-        $localPath = $export->filePath;
-        FileHelper::createDirectory(dirname($localPath));
-
-        if (!copy($tempPath, $localPath)) {
-            throw new \RuntimeException("Unable to store the generated export file at {$localPath}.");
-        }
-
-        return [
-            'path' => $localPath,
-            'size' => $size,
-        ];
     }
 
     /**
@@ -1715,32 +1728,7 @@ class ExportService extends Component
      */
     private function _writeExportFile(ExportRecord $export, string $content): array
     {
-        $size = strlen($content);
-
-        $storage = $this->_requireStorageForExport($export);
-
-        if ($storage->isVolume()) {
-            $volumePath = $export->filePath;
-            try {
-                $storage->filesystem()->write($volumePath, $content);
-            } catch (\Throwable $exception) {
-                throw $this->_storageOperationFailed('write', $exception);
-            }
-
-            return [
-                'path' => $volumePath,
-                'size' => $size,
-            ];
-        }
-
-        // Write to local filesystem
-        $localPath = $export->filePath;
-        FileHelper::writeToFile($localPath, $content);
-
-        return [
-            'path' => $localPath,
-            'size' => $size,
-        ];
+        return $this->publish($export, $content, false);
     }
 
     /**
@@ -1804,16 +1792,19 @@ class ExportService extends Component
     {
         $this->normalizeStoredDateSelection($export);
         $preserveCompletedPath = $export->isCompleted();
+        if (!$this->canStartGeneration($export)) {
+            return false;
+        }
 
         $export->status = ExportRecord::STATUS_PROCESSING;
         $export->startedAt = new DateTime();
         $export->progress = max(1, (int)$export->progress);
 
         try {
-            $this->saveStandardGeneration($export);
+            $this->saveGeneration($export);
             $storage = $this->_requireStorageForExport($export);
             $this->prepareExportFilePath($export, $storage, $preserveCompletedPath);
-            $this->saveStandardGeneration($export, ['uid', 'filePath']);
+            $this->saveGeneration($export, ['uid', 'filePath']);
 
             $dataSource = ReportManager::getInstance()->dataSources->getDataSource($export->dataSource);
 
@@ -1868,10 +1859,11 @@ class ExportService extends Component
             $export->filePath = $result['path'];
             $export->fileSize = $result['size'];
             $export->recordCount = $result['recordCount'];
+            ExportPublication::finish($export);
             $export->status = ExportRecord::STATUS_COMPLETED;
             $export->progress = 100;
             $export->completedAt = new DateTime();
-            $this->saveStandardGeneration($export);
+            $this->saveGeneration($export);
 
             $this->logInfo('Combined export generated successfully', [
                 'id' => $export->id,
@@ -1882,10 +1874,9 @@ class ExportService extends Component
 
             return true;
         } catch (\Throwable $e) {
-            $export->status = ExportRecord::STATUS_FAILED;
-            $export->errorMessage = $e->getMessage();
-            $export->completedAt = new DateTime();
-            $export->save();
+            if ($this->reconcileGeneration($export, $e)) {
+                return true;
+            }
 
             $this->logError('Combined export generation failed', [
                 'id' => $export->id,
@@ -1974,6 +1965,7 @@ class ExportService extends Component
     {
         try {
             $storage = $this->_requireStorageForExport($export);
+            ExportPublication::recover($export);
             if ($export->filePath === '') {
                 $this->_lastStorageError = ExportStorage::deletionFailedMessage();
                 return false;
@@ -2290,7 +2282,7 @@ class ExportService extends Component
             $export->setMetadataArray($metadata);
         }
 
-        $export->save();
+        $this->saveGeneration($export);
         if ($progressCallback !== null) {
             $progressCallback($progress);
         }

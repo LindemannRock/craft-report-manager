@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const approvedCustomerArchiveFileCount = 77;
+export const approvedCustomerArchiveFileCount = 78;
 const activeTemporaryPaths = new Set();
 let signalHandlersInstalled = false;
 
@@ -59,6 +59,7 @@ export function validateArchiveMembers(members) {
         'src/exceptions/QueueWorkBusyException.php',
         'src/services/ExportService.php',
         'src/storage/ExportJson.php',
+        'src/storage/ExportPublication.php',
         'src/storage/ExportStaging.php',
         'src/storage/ExportStorage.php',
         'src/storage/ExportWorkStorage.php',

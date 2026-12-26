@@ -17,6 +17,7 @@ use lindemannrock\reportmanager\exceptions\QueueWorkBusyException;
 use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\ReportManager;
+use lindemannrock\reportmanager\storage\ExportPublication;
 use lindemannrock\reportmanager\storage\ExportStaging;
 use lindemannrock\reportmanager\storage\ExportWorkStorage;
 
@@ -79,6 +80,7 @@ class ExportContinuation
                 return;
             }
             ExportStaging::recover($export);
+            ExportPublication::recover($export);
             $source = ReportManager::getInstance()->dataSources->getDataSource($export->dataSource);
             if (!$source instanceof ResumableDataSourceInterface || !$source::supportsExportContinuation()) {
                 throw new \RuntimeException('The export source no longer supports continuation.');
@@ -142,8 +144,11 @@ class ExportContinuation
                     $export->progress = 99;
                     break;
                 case 'cleanup':
+                    ExportPublication::verifyDestination($export);
                     $work->cleanup();
                     $this->boundary('cleanup');
+                    ExportPublication::verifyDestination($export);
+                    ExportPublication::finish($export);
                     $export->status = ExportRecord::STATUS_COMPLETED;
                     $export->progress = 100;
                     $export->completedAt = new DateTime();
@@ -237,6 +242,7 @@ class ExportContinuation
                 $state['offset'] = 0;
                 if ($state['entity'] === count($plan['entities'])) {
                     $state['phase'] = 'assembly';
+                    $state['publicationVersion'] = 1;
                     $state['lastOutput'] = $state['next'];
                     break;
                 }
@@ -326,8 +332,17 @@ class ExportContinuation
         $metadata = $export->getMetadataArray();
         $metadata[self::STATE_KEY] = $state;
         $export->setMetadataArray($metadata);
-        if (!$export->save(false)) {
-            throw new \RuntimeException('Unable to persist export checkpoint.');
+        try {
+            if (!$export->save(false)) {
+                throw new \RuntimeException('Unable to persist export checkpoint.');
+            }
+        } catch (\Throwable $error) {
+            $fresh = Craft::$app->getDb()->usePrimary(fn() => ExportRecord::findOne($export->id));
+            if (!$fresh || $fresh->uid !== $export->uid || $fresh->status !== $export->status
+                || $fresh->metadata !== $export->metadata || $fresh->fileSize !== $export->fileSize
+                || $fresh->filePath !== $export->filePath) {
+                throw $error;
+            }
         }
     }
 

@@ -108,6 +108,67 @@ final class ExportStagingRecoveryTest extends TestCase
         self::assertDirectoryDoesNotExist($stage);
     }
 
+    public static function providerMetadataKeys(): iterable
+    {
+        yield ['reference'];
+        yield ['_reportManagerPublication'];
+    }
+
+    #[DataProvider('providerMetadataKeys')]
+    public function testInterruptedProviderPublicationRequiresOriginalOwnership(string $key): void
+    {
+        $this->installStubProviderService();
+        $export = $this->exports->createQueuedExport(StubQueuedExportProvider::handle(), 'xlsx', options: [
+            'metadata' => [$key => 'ref1'],
+        ]);
+        $this->worker($export, 'a', 'publication', 137);
+        self::assertTrue($export->refresh());
+        self::assertTrue($export->isProcessing());
+        self::assertSame('ref1', $export->getMetadataArray()[$key]);
+        $parts = glob("$this->directory/.rm-*.part");
+        self::assertCount(1, $parts);
+        $bytes = file_get_contents($parts[0]);
+        self::assertNotSame('', $bytes);
+        $config = Craft::$app->getConfig()->getGeneral();
+        $original = $config->securityKey;
+        try {
+            $config->securityKey = bin2hex(random_bytes(32));
+            self::assertFalse($this->exports->deleteExport($export->id));
+            self::assertTrue($export->refresh());
+            self::assertSame('ref1', $export->getMetadataArray()[$key]);
+            self::assertSame($bytes, file_get_contents($parts[0]));
+        } finally {
+            $config->securityKey = $original;
+        }
+
+        $this->worker($export, 'a', 'retry');
+        self::assertTrue($export->refresh());
+        self::assertTrue($export->isFailed());
+        self::assertSame('ref1', $export->getMetadataArray()[$key]);
+        self::assertSame('1', file_get_contents("$this->directory/calls"));
+        self::assertFileDoesNotExist($parts[0]);
+        self::assertFileDoesNotExist($export->filePath);
+        self::assertTrue($this->exports->deleteExport($export->id));
+    }
+
+    public function testWorkerDeathDuringTransferReclaimsOnlyItsPrivatePart(): void
+    {
+        $export = $this->exports->createExport(Source::handle(), 1, 'json');
+        $peer = "$this->directory/.rm-unrelated.part";
+        file_put_contents($peer, 'peer');
+        $this->worker($export, 'a', 'publication', 137);
+        $parts = array_values(array_diff(glob("$this->directory/.rm-*.part"), [$peer]));
+        self::assertCount(1, $parts);
+        self::assertSame(0600, fileperms($parts[0]) & 0777);
+        self::assertSame(4096, filesize($parts[0]));
+        self::assertFileDoesNotExist($export->filePath);
+        $this->worker($export, 'a', 'retry');
+        self::assertTrue(ExportRecord::findOne($export->id)->isFailed());
+        self::assertFileDoesNotExist($parts[0]);
+        self::assertSame('peer', file_get_contents($peer));
+        self::assertTrue($this->exports->deleteExport($export->id));
+    }
+
     public function testWriterStartupFailureLeavesNoScratch(): void
     {
         $export = $this->exports->createExport(Source::handle(), 1, 'xlsx');
