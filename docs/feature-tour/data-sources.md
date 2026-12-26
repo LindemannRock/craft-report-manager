@@ -46,9 +46,15 @@ The Formie source appears only when the [Formie](https://verbb.io/craft-plugins/
 - **Exported system fields:** ID, Date Created, Status, IP Address — plus the form fields you select.
 - **Analytics:** submission counts with period-over-period change, totals (submissions, spam, incomplete), and average per day.
 
-On Formie 4, choice fields use the selected labels, relationships use element titles, and uploads use filenames. Each Table or Repeater row gets a separate line within its report cell. Rating Field scores stay numeric, including zero. Booking Slot exports the saved service (when selected), date, and time slot.
+Each Table or Repeater occupies one cell per submission. Each saved row starts on a new line. Answers can contain commas and line breaks of their own, so splitting the cell on either character can give you the wrong row or column count.
 
-A top-level Password column stays blank. Inside a Group or Repeater, Formie 4 can show a mask (•••) for a saved password. On Formie 3, Report Manager skips Password fields when joining Group answers. Repeater rows still appear as `Array`. See [earlier Formie 3 exports](../resources/troubleshooting.md#earlier-formie-3-exports) if you already shared a report that included a Group.
+On Formie 3, related entries, categories, tags, products and variants appear by title in selection order. Users appear by their display label, which can be an email address. Uploads show filenames only. If Formie can no longer retrieve a selection, the report leaves it out.
+
+**If you import Agree answers from Formie 3**, update any rule that looks for `1` alone. Checked and unchecked answers now use the labels configured on the field. If a label is missing, the report uses `1` for checked or `0` for unchecked. A saved null stays blank. Formie 4 can already treat an omitted answer as unchecked.
+
+On Formie 4, choice fields use the selected labels and relationships use Formie’s display values. Booking Slot exports the saved service (when selected), date, and time slot. On both versions, a top-level Rating Field score is exported as text, including `0`.
+
+A top-level Password column stays blank. Inside a Group or Repeater, Formie 4 can show a mask (•••) for a saved password. On Formie 3, Report Manager skips Password fields when joining Group and Repeater answers. See [earlier Formie 3 exports](../resources/troubleshooting.md#earlier-formie-3-exports) if you already shared a report that included a Group.
 
 ## Shared Capabilities
 

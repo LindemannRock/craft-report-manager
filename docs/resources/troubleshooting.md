@@ -14,7 +14,13 @@ Updating Report Manager leaves existing files and previously prepared queue rows
 
 ## A Formie export shows “Array” or an empty relationship cell
 
-Open the submission in Formie and confirm that the row, related element, or upload is present. After updating Report Manager, generate a fresh export. Previously downloaded files and completed exports retain their original contents.
+Earlier Formie 3 reports could show `Array` for each Table or Repeater row and leave related elements or uploads blank. Update Report Manager on the web server and queue workers, then start a fresh export. Downloading a completed export again gives you the original file.
+
+If a relationship is still blank, check that Formie can retrieve the selected element on the submission’s site. For unusually long tables, compare the CSV or JSON with the submission. A spreadsheet cell can exceed Excel’s limit of 253 line feeds or 32,767 characters.
+
+## An Agree column changed after an update
+
+Check the field’s checked and unchecked labels in Formie 3. A saved decline used to look blank and a checked answer used to appear as `1`. Update import rules to accept the [current Agree values](../feature-tour/data-sources.md#formie) and regenerate reports from the saved submissions. You cannot distinguish a decline from an unanswered question using an old blank cell alone.
 
 ## An amount looks rounded or a numeric export keeps retrying
 

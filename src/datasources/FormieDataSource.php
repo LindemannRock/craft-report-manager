@@ -10,9 +10,15 @@ namespace lindemannrock\reportmanager\datasources;
 
 use Craft;
 use craft\db\Query;
+use craft\elements\db\ElementQueryInterface;
 use DateTime;
 use lindemannrock\base\helpers\DateRangeHelper;
 use lindemannrock\base\helpers\PluginHelper;
+use verbb\formie\base\ElementField;
+use verbb\formie\base\FieldInterface;
+use verbb\formie\elements\Submission;
+use verbb\formie\fields\Agree;
+use verbb\formie\fields\FileUpload;
 use verbb\formie\fields\Group;
 use verbb\formie\fields\MissingField;
 use verbb\formie\fields\Password;
@@ -562,20 +568,46 @@ class FormieDataSource extends BaseDataSource implements ResumableDataSourceInte
             return is_array($value) ? \craft\helpers\Json::encode($value) : (string)$value;
         }
 
-        // Handle form fields
-        $value = $submission->getFieldValue($handle);
+        return $this->legacyValue($field, $submission, $submission->getFieldValue($handle));
+    }
 
+    private function legacyValue(?FieldInterface $field, Submission $submission, mixed $value): string
+    {
         if ($value === null) {
             return '';
         }
 
-        if ($field instanceof Group) {
-            return is_array($value) ? $this->legacyGroupValue($field, $submission, $value) : '';
+        if ($field instanceof Agree) {
+            $label = $value ? $field->checkedValue : $field->uncheckedValue;
+            return $label !== null && $label !== '' ? $label : ($value ? '1' : '0');
         }
 
-        if ($field instanceof Repeater) {
-            // Preserve the legacy row placeholders without converting any child values.
-            return is_array($value) ? implode(', ', array_fill(0, count($value), 'Array')) : '';
+        if ($field instanceof ElementField) {
+            return $value instanceof ElementQueryInterface ? $this->legacyRelationValue($field, $value) : '';
+        }
+
+        if ($field instanceof Table) {
+            return is_array($value) ? $this->legacyTableValue($field, $value) : '';
+        }
+
+        if ($field instanceof Group || $field instanceof Repeater) {
+            if (!is_array($value)) {
+                return '';
+            }
+
+            // Only read declared enabled answers. Password values can contain stored hashes.
+            $children = array_filter($field->getEnabledFields($submission), static fn($child) =>
+                !$child instanceof Password && !$child instanceof MissingField);
+            $lines = [];
+            foreach ($field instanceof Group ? [$value] : $value as $row) {
+                $parts = [];
+                foreach ($children as $child) {
+                    $answer = $row[$child->handle] ?? null;
+                    $parts[] = $this->legacyValue($child, $submission, $answer);
+                }
+                $lines[] = implode(', ', $parts);
+            }
+            return implode("\n", $lines);
         }
 
         // Handle different value types
@@ -600,23 +632,44 @@ class FormieDataSource extends BaseDataSource implements ResumableDataSourceInte
         return (string) $value;
     }
 
-    /**
-     * Formie 3 normalizes Groups by handle, including stored Password hashes.
-     * Read only declared, enabled answers in layout order.
-     */
-    private function legacyGroupValue(Group $field, \verbb\formie\elements\Submission $submission, array $value): string
+    private function legacyRelationValue(ElementField $field, ElementQueryInterface $query): string
     {
-        $parts = [];
-        foreach ($field->getEnabledFields($submission) as $child) {
-            if ($child instanceof Password || $child instanceof MissingField) {
-                continue;
+        // Keep Formie's site, order and restrictions. Never look up missing IDs separately.
+        $labels = [];
+        foreach ($query->all() as $target) {
+            if ($field instanceof FileUpload) {
+                if ($target instanceof \craft\elements\Asset) {
+                    $labels[] = $target->filename;
+                }
+            } elseif ($target instanceof \craft\elements\User) {
+                $labels[] = match ($field->labelSource) {
+                    'email', 'username', 'firstName', 'lastName', 'fullName' => $target->{$field->labelSource},
+                    default => $target->getName(),
+                };
+            } else {
+                $labels[] = $target->title;
             }
-
-            $answer = $value[$child->handle] ?? '';
-            $parts[] = is_array($answer) ? 'Array' : (string)$answer;
         }
+        return implode(', ', $labels);
+    }
 
-        return implode(', ', $parts);
+    private function legacyTableValue(Table $field, array $value): string
+    {
+        $lines = [];
+        foreach ($value as $row) {
+            $parts = [];
+            // Normalized rows also contain aliases for the same cells.
+            foreach ($field->columns as $id => $column) {
+                $cell = $row[$id] ?? null;
+                $parts[] = match (true) {
+                    $cell instanceof \DateTimeInterface => $cell->format($column['type'] === 'time' ? 'H:i:s' : 'Y-m-d'),
+                    is_bool($cell) => (string)(int)$cell,
+                    default => (string)$cell,
+                };
+            }
+            $lines[] = implode(', ', $parts);
+        }
+        return implode("\n", $lines);
     }
 
     /**
