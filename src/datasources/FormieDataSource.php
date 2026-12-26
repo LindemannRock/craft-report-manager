@@ -13,6 +13,8 @@ use craft\db\Query;
 use DateTime;
 use lindemannrock\base\helpers\DateRangeHelper;
 use lindemannrock\base\helpers\PluginHelper;
+use verbb\formie\fields\Group;
+use verbb\formie\fields\MissingField;
 use verbb\formie\fields\Password;
 use verbb\formie\fields\Repeater;
 use verbb\formie\fields\Table;
@@ -567,6 +569,15 @@ class FormieDataSource extends BaseDataSource implements ResumableDataSourceInte
             return '';
         }
 
+        if ($field instanceof Group) {
+            return is_array($value) ? $this->legacyGroupValue($field, $submission, $value) : '';
+        }
+
+        if ($field instanceof Repeater) {
+            // Preserve the legacy row placeholders without converting any child values.
+            return is_array($value) ? implode(', ', array_fill(0, count($value), 'Array')) : '';
+        }
+
         // Handle different value types
         if (is_array($value)) {
             return implode(', ', array_map('strval', $value));
@@ -587,6 +598,25 @@ class FormieDataSource extends BaseDataSource implements ResumableDataSourceInte
         }
 
         return (string) $value;
+    }
+
+    /**
+     * Formie 3 normalizes Groups by handle, including stored Password hashes.
+     * Read only declared, enabled answers in layout order.
+     */
+    private function legacyGroupValue(Group $field, \verbb\formie\elements\Submission $submission, array $value): string
+    {
+        $parts = [];
+        foreach ($field->getEnabledFields($submission) as $child) {
+            if ($child instanceof Password || $child instanceof MissingField) {
+                continue;
+            }
+
+            $answer = $value[$child->handle] ?? '';
+            $parts[] = is_array($answer) ? 'Array' : (string)$answer;
+        }
+
+        return implode(', ', $parts);
     }
 
     /**

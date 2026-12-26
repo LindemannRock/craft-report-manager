@@ -6,6 +6,12 @@ Common issues and how to resolve them. If something isn't covered here, check th
 
 Check that your account **Language** is Norwegian Bokmål. Changing the formatting locale alone leaves the interface language unchanged. If you use custom translations, check the [Bokmål override path](translations.md) for this plugin. Shared controls use `translations/nb/lindemannrock-base.php`.
 
+## Earlier Formie 3 exports
+
+If a Formie 3 Group contained a Password field, an earlier export of that Group may include a stored password hash. Treat those reports as sensitive. Restrict access to the files and download links, and ask your site administrator to review who received copies. Avoid pasting report contents into support requests.
+
+Updating Report Manager leaves existing files and previously prepared queue rows unchanged. Have your administrator review in-progress exports before resuming them. Once the web server and queue workers run the updated code, start a new export and check the Group column before sharing it.
+
 ## A Formie export shows “Array” or an empty relationship cell
 
 Open the submission in Formie and confirm that the row, related element, or upload is present. After updating Report Manager, generate a fresh export. Previously downloaded files and completed exports retain their original contents.

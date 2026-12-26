@@ -43,10 +43,12 @@ The Formie source appears only when the [Formie](https://verbb.io/craft-plugins/
 - **Entities:** Formie forms.
 - **Records:** submissions (excluding incomplete and spam submissions).
 - **Filter by date:** Submission Date *(default)*, Date Updated.
-- **Exported system fields:** ID, Date Created, Status, IP Address — plus every field value on the form.
+- **Exported system fields:** ID, Date Created, Status, IP Address — plus the form fields you select.
 - **Analytics:** submission counts with period-over-period change, totals (submissions, spam, incomplete), and average per day.
 
-On Formie 4, choice fields use the selected labels, relationships use element titles, and uploads use filenames. Each Table or Repeater row gets a separate line within its report cell. Rating Field scores stay numeric, including zero. Booking Slot exports the saved service (when selected), date, and time slot. Password fields produce an empty cell.
+On Formie 4, choice fields use the selected labels, relationships use element titles, and uploads use filenames. Each Table or Repeater row gets a separate line within its report cell. Rating Field scores stay numeric, including zero. Booking Slot exports the saved service (when selected), date, and time slot.
+
+A top-level Password column stays blank. Inside a Group or Repeater, Formie 4 can show a mask (•••) for a saved password. On Formie 3, Report Manager skips Password fields when joining Group answers. Repeater rows still appear as `Array`. See [earlier Formie 3 exports](../resources/troubleshooting.md#earlier-formie-3-exports) if you already shared a report that included a Group.
 
 ## Shared Capabilities
 
