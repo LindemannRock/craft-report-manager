@@ -18,6 +18,12 @@ After updating Report Manager, restart long-running queue workers on every host.
 
 If the problem continues, compare PHP’s `precision` and `serialize_precision` on the web and queue hosts. A locked, low `serialize_precision` can prevent Report Manager from writing a payload, a work part or a standard JSON file accurately. In that case the export can fail even if an earlier queue step succeeded. Ask your host to allow round-trip serialization (`serialize_precision=-1`). If a custom JSON export reports that it cannot verify object precision, ask the source developer to return plain arrays or `stdClass` objects and check the amounts inside them. Then generate a fresh export.
 
+## A provider workbook fails or an older XLSX won’t open
+
+If you see “Unable to read the temporary provider workbook file,” check free space, disk quotas and file size limits for Craft’s temporary directory on the queue worker. The worker needs room for the whole workbook even when the destination is a volume. Check the worker log for ZIP or file read errors.
+
+After correcting the problem, request a new export from the plugin that created it. Report Manager checks custom provider workbooks before sending them to storage. An older export marked **Completed** can still contain a truncated file. Updating the worker leaves existing downloads unchanged.
+
 ## A CSV ends mid-field or an export fails while writing a temporary file
 
 Check the free space and quota for Craft’s temporary directory on the host that generated the export. Even when you save files to a volume, the worker needs enough local space for the complete file. Check the worker log for write, flush or close errors. A long response can span several lines in a CSV, so compare the last field with the original record using a CSV reader.

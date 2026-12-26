@@ -26,6 +26,7 @@ final class InspectableProviderWorkbookExportService extends ExportService
 {
     public bool $allocationFails = false;
     public bool $readFails = false;
+    public bool $shortRead = false;
     public bool $repeatCleanup = false;
     public ?Throwable $writerConstructionFailure = null;
     public ?Throwable $writerSaveFailure = null;
@@ -34,6 +35,9 @@ final class InspectableProviderWorkbookExportService extends ExportService
 
     /** @var Closure(string): void|null */
     public ?Closure $beforeWriterSave = null;
+
+    /** @var Closure(string): void|null */
+    public ?Closure $afterWriterSave = null;
 
     /** @var string[] */
     public array $allocatedTempFiles = [];
@@ -91,6 +95,9 @@ final class InspectableProviderWorkbookExportService extends ExportService
         }
 
         parent::saveProviderWorkbook($writer, $tempFile);
+        if ($this->afterWriterSave !== null) {
+            ($this->afterWriterSave)($tempFile);
+        }
     }
 
     protected function readProviderWorkbookTempFile(string $tempFile): string|false
@@ -99,7 +106,8 @@ final class InspectableProviderWorkbookExportService extends ExportService
             return false;
         }
 
-        return parent::readProviderWorkbookTempFile($tempFile);
+        $content = parent::readProviderWorkbookTempFile($tempFile);
+        return $this->shortRead && $content !== false ? substr($content, 0, -1) : $content;
     }
 
     protected function removeProviderWorkbookTempFile(string $tempFile): void

@@ -14,18 +14,26 @@ use Craft;
 use craft\base\FsInterface;
 use craft\helpers\FileHelper;
 use craft\services\Volumes;
+use craft\web\Request;
+use craft\web\Response;
 use Error;
+use lindemannrock\reportmanager\controllers\ExportsController;
 use lindemannrock\reportmanager\export\QueuedExportResult;
 use lindemannrock\reportmanager\records\ExportRecord;
+use lindemannrock\reportmanager\ReportManager;
 use lindemannrock\reportmanager\storage\ExportStorage;
 use lindemannrock\reportmanager\tests\Stubs\InspectableProviderWorkbookExportService;
 use lindemannrock\reportmanager\tests\Stubs\StubExportVolume;
 use lindemannrock\reportmanager\tests\Stubs\StubQueuedExportProvider;
+use lindemannrock\reportmanager\tests\Support\ExportStepQueue;
 use lindemannrock\reportmanager\tests\TestCase;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
 use Throwable;
+use ZipArchive;
 
 /**
  * Exact temporary-file and spreadsheet ownership for provider workbooks.
@@ -70,7 +78,7 @@ final class ProviderWorkbookStagingLifecycleTest extends TestCase
         self::assertFileExists($fresh->filePath);
         self::assertSame('Xlsx', IOFactory::identify($fresh->filePath));
 
-        $workbook = IOFactory::load($fresh->filePath);
+        $workbook = $this->downloadWorkbook($fresh);
         try {
             self::assertSame(['Sales_2026', 'Sales_2026 2'], $workbook->getSheetNames());
             $first = $workbook->getSheet(0);
@@ -119,6 +127,7 @@ final class ProviderWorkbookStagingLifecycleTest extends TestCase
         $export = $this->createWorkbookExport();
 
         self::assertFalse($service->generateQueuedExport($export));
+        self::assertSame([], $service->finalWriteStorageTypes);
         $this->assertFailedExport($export, 'Unable to read the temporary provider workbook file.');
         $this->assertOwnedStagingReleased($service);
     }
@@ -237,6 +246,166 @@ final class ProviderWorkbookStagingLifecycleTest extends TestCase
         self::assertNotSame($service->allocatedTempFiles[0], $service->allocatedTempFiles[1]);
         $this->assertOwnedStagingReleased($service);
         self::assertCount(2, $service->spreadsheets);
+    }
+
+    public static function incompleteWorkbooks(): iterable
+    {
+        yield 'short trailer' => ['trailer'];
+        yield 'missing workbook' => ['xl/workbook.xml'];
+        yield 'missing first sheet' => ['xl/worksheets/sheet1.xml'];
+        yield 'missing final sheet' => ['xl/worksheets/sheet2.xml'];
+        yield 'damaged payload' => ['crc'];
+        yield 'empty sheet' => ['empty'];
+        yield 'short readback' => ['read'];
+    }
+
+    #[DataProvider('incompleteWorkbooks')]
+    public function testIncompleteWorkbookNeverReachesStorage(string $fault): void
+    {
+        $service = $this->installWorkbookService();
+        $export = $this->createWorkbookExport();
+        if ($fault === 'read') {
+            $service->shortRead = true;
+        } else {
+            $service->afterWriterSave = static function(string $path) use ($fault): void {
+                if ($fault === 'trailer') {
+                    $bytes = file_get_contents($path);
+                    self::assertIsString($bytes);
+                    self::assertSame(strlen($bytes) - 5, file_put_contents($path, substr($bytes, 0, -5)));
+                    return;
+                }
+
+                $zip = new ZipArchive();
+                self::assertTrue($zip->open($path));
+                try {
+                    if ($fault === 'crc') {
+                        self::assertTrue($zip->setCompressionName('xl/sharedStrings.xml', ZipArchive::CM_STORE));
+                    } elseif ($fault === 'empty') {
+                        self::assertTrue($zip->addFromString('xl/worksheets/sheet2.xml', ''));
+                    } else {
+                        self::assertTrue($zip->deleteName($fault));
+                    }
+                } finally {
+                    self::assertTrue($zip->close());
+                }
+                if ($fault === 'crc') {
+                    // Keep the directory intact but invalidate a member checksum.
+                    $bytes = file_get_contents($path);
+                    self::assertIsString($bytes);
+                    $damaged = str_replace('Alice', 'AlicE', $bytes, $replacements);
+                    self::assertSame(1, $replacements);
+                    self::assertSame(strlen($bytes), file_put_contents($path, $damaged));
+                }
+            };
+        }
+
+        $this->runWorkbookJob($export);
+        self::assertSame([], $service->finalWriteStorageTypes);
+        $this->assertFailedExport($export, 'Unable to read the temporary provider workbook file.');
+        self::assertFileDoesNotExist($export->filePath);
+        self::assertNull($service->getDownloadUrl($export));
+        $this->assertOwnedStagingReleased($service);
+    }
+
+    public function testFreshWorkbookAfterShortReadPreservesBusinessCountAndWarnings(): void
+    {
+        $service = $this->installWorkbookService();
+        $service->shortRead = true;
+        $failed = $this->createWorkbookExport();
+        $this->runWorkbookJob($failed);
+        self::assertTrue($failed->isFailed());
+        self::assertSame([], $service->finalWriteStorageTypes);
+
+        $service->shortRead = false;
+        $retry = $this->createWorkbookExport();
+        StubQueuedExportProvider::$nextResult = QueuedExportResult::workbook([
+            ['name' => 'May/June', 'headers' => ['Text', 'Total'], 'rows' => [['=1+2', 42]]],
+        ], 17, ['Partial period']);
+        $this->runWorkbookJob($retry);
+        self::assertTrue($retry->isCompleted());
+        self::assertSame(100, $retry->progress);
+        self::assertSame(17, $retry->recordCount);
+        self::assertSame(['Partial period'], $retry->getWarningsArray());
+        self::assertSame([ExportStorage::TYPE_LOCAL], $service->finalWriteStorageTypes);
+        self::assertFileDoesNotExist($failed->filePath);
+        $this->assertOwnedStagingReleased($service);
+
+        $workbook = $this->downloadWorkbook($retry);
+        try {
+            self::assertSame(['May_June'], $workbook->getSheetNames());
+            $sheet = $workbook->getSheet(0);
+            self::assertSame('=1+2', $sheet->getCell('A2')->getValue());
+            self::assertSame(DataType::TYPE_STRING, $sheet->getCell('A2')->getDataType());
+            self::assertSame(42, $sheet->getCell('B2')->getValue());
+            self::assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('B2')->getDataType());
+        } finally {
+            $workbook->disconnectWorksheets();
+        }
+    }
+
+    public function testCleanupFailureAfterSuccessfulWriteFailsTheExport(): void
+    {
+        $service = $this->installWorkbookService();
+        $service->cleanupFailure = new RuntimeException('__rm_test_cleanup_failed');
+        $export = $this->createWorkbookExport();
+        self::assertFalse($service->generateQueuedExport($export));
+        self::assertSame([ExportStorage::TYPE_LOCAL], $service->finalWriteStorageTypes);
+        $this->assertFailedExport($export, '__rm_test_cleanup_failed');
+        $this->assertOwnedStagingReleased($service);
+        self::assertTrue($service->deleteExport($export->id));
+        self::assertFileDoesNotExist($export->filePath);
+    }
+
+    private function runWorkbookJob(ExportRecord $export): void
+    {
+        $original = Craft::$app->getQueue();
+        $queue = new ExportStepQueue();
+        try {
+            Craft::$app->set('queue', $queue);
+            self::assertTrue($this->exports->queueExportGeneration($export));
+            self::assertTrue($queue->runReserved(array_shift($queue->messages), 1));
+            self::assertTrue($export->refresh());
+        } finally {
+            Craft::$app->set('queue', $original);
+        }
+    }
+
+    private function downloadWorkbook(ExportRecord $export): Spreadsheet
+    {
+        $request = Craft::$app->getRequest();
+        $response = Craft::$app->getResponse();
+        $download = new Response();
+        $path = $this->createTrackedTempDirectory('report-workbook-download-') . '/download.xlsx';
+        try {
+            Craft::$app->set('request', new Request(['enableCookieValidation' => false, 'enableCsrfValidation' => false]));
+            Craft::$app->set('response', $download);
+            $admin = $this->createTestUser('__rm_test_workbook_admin', ['admin' => true]);
+            $admin->admin = true;
+            self::assertTrue(Craft::$app->getElements()->saveElement($admin, false));
+            $this->actingAs($admin);
+            // Craft closes the top output buffer when preparing a file response.
+            $level = ob_get_level();
+            ob_start();
+            try {
+                (new ExportsController('exports', ReportManager::$plugin))->actionDownload((int)$export->id);
+            } finally {
+                if (ob_get_level() > $level) {
+                    ob_end_clean();
+                }
+            }
+            self::assertIsArray($download->stream);
+            self::assertSame([0, $export->fileSize - 1], array_slice($download->stream, 1));
+            self::assertTrue(rewind($download->stream[0]));
+            self::assertSame($export->fileSize, file_put_contents($path, $download->stream[0]));
+        } finally {
+            if (is_array($download->stream) && is_resource($download->stream[0])) {
+                fclose($download->stream[0]);
+            }
+            Craft::$app->set('response', $response);
+            Craft::$app->set('request', $request);
+        }
+
+        return IOFactory::load($path);
     }
 
     private function assertWriterSaveFailureReleased(Throwable $failure): void

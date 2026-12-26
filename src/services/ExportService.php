@@ -1428,8 +1428,14 @@ class ExportService extends Component
             $this->saveProviderWorkbook($writer, $tempFile);
 
             $stage->verify($tempFile);
+            if (!$this->isReadableProviderWorkbook($tempFile, $spreadsheet->getSheetCount())) {
+                throw new \RuntimeException('Unable to read the temporary provider workbook file.');
+            }
+
+            clearstatcache(true, $tempFile);
+            $size = filesize($tempFile);
             $content = $this->readProviderWorkbookTempFile($tempFile);
-            if ($content === false) {
+            if ($content === false || strlen($content) !== $size) {
                 throw new \RuntimeException('Unable to read the temporary provider workbook file.');
             }
 
@@ -1475,6 +1481,49 @@ class ExportService extends Component
         }
 
         return $fileResult;
+    }
+
+    /** Check the closed archive without building a second spreadsheet in memory. */
+    private function isReadableProviderWorkbook(string $path, int $sheetCount): bool
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($path, \ZipArchive::RDONLY | \ZipArchive::CHECKCONS) !== true) {
+            return false;
+        }
+
+        try {
+            $required = ['xl/workbook.xml' => true];
+            for ($sheet = 1; $sheet <= $sheetCount; $sheet++) {
+                $required["xl/worksheets/sheet{$sheet}.xml"] = true;
+            }
+
+            // CHECKCONS validates the directory, but a damaged member can still open.
+            for ($index = 0; $index < $zip->numFiles; $index++) {
+                $entry = $zip->statIndex($index);
+                if ($entry === false || ($entry['size'] === 0 && isset($required[$entry['name']]))) {
+                    return false;
+                }
+
+                $stream = $zip->getStreamIndex($index);
+                if ($stream === false) {
+                    return false;
+                }
+                try {
+                    $crc = hash_init('crc32b');
+                    if (hash_update_stream($crc, $stream) !== $entry['size']
+                        || hash_final($crc) !== sprintf('%08x', $entry['crc'])) {
+                        return false;
+                    }
+                } finally {
+                    fclose($stream);
+                }
+                unset($required[$entry['name']]);
+            }
+        } finally {
+            $closed = $zip->close();
+        }
+
+        return $closed && $required === [];
     }
 
     /** Create the spreadsheet used for one provider workbook. */

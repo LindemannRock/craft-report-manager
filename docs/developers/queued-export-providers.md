@@ -118,6 +118,8 @@ Build the result with one of three static constructors:
 
 `$warnings` are non-fatal messages surfaced on the export detail page.
 
+For `workbook()`, the worker saves a private XLSX file and checks the ZIP structure, member lengths and checksums. It looks for the workbook and a nonempty worksheet for every sheet it created, then reads the complete file before sending it to storage. A failed check marks the export **Failed** and leaves no download. You can still pass a business count in `$recordCount`. If you omit it, Report Manager adds up the data rows across sheets.
+
 Table headers may repeat. Report Manager preserves the first occurrence and gives later occurrences stable ordinal suffixes (`Total`, `Total (2)`, `Total (3)`) before writing CSV, JSON, or XLSX, so every positional row value remains represented. Unique headers are not changed.
 
 > [!NOTE]
