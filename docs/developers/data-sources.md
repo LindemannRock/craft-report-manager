@@ -120,7 +120,11 @@ The built-in Formie, Entries, and Categories sources use a separate, explicit co
 
 `BaseDataSource::formatExportValue()` converts finite floats to decimal text that converts back to the same PHP value. This also applies to values inside arrays. If the number of decimal places matters, supply a string such as `'12.50'`. The formatter leaves that text intact.
 
-For resumable sources, Report Manager preserves native floats, including `0.0` and `1.0`, in encrypted work between queue steps. Final file formatting is a separate step. Check the resulting file with your intended reader before relying on native numeric cells for high-precision calculations.
+If you return native floats, standard CSV exports write decimal text that converts back to the same value, sometimes in scientific notation. JSON keeps numbers numeric, so a whole value like `1.0` may appear as `1`. Return strings for identifiers like `'00123'` or fixed decimal places. CSV still protects text that could run as a spreadsheet formula. Neither format accepts `INF` or `NAN` as numbers.
+
+If a host locks PHP’s `serialize_precision` below 17 and prevents round-trip mode (`-1`), standard JSON exports check numbers inside arrays and plain `stdClass` objects before writing a row. A value that would round causes the export to fail. On these hosts, return plain data for JSON cells. Report Manager rejects other object types before calling custom serializers because it cannot verify the numbers they would produce.
+
+Resumable exports preserve floats, including `0.0` and `1.0`, in encrypted work between queue steps. Standard CSV and JSON exports check the number of rows actually supplied against the rows written before handing the temporary file to storage. A selected record that disappears before your source reads it can still be omitted. Check XLSX output with your intended reader before relying on high-precision calculations.
 
 ### Column labels and identity
 

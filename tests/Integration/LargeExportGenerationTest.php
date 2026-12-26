@@ -12,9 +12,12 @@ namespace lindemannrock\reportmanager\tests\Integration;
 
 use craft\queue\QueueInterface;
 use lindemannrock\reportmanager\events\RegisterDataSourcesEvent;
+use lindemannrock\reportmanager\export\OutputFault;
+use lindemannrock\reportmanager\export\StreamedExportWriter;
 use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\services\DataSourcesService;
+use lindemannrock\reportmanager\storage\ExportStaging;
 use lindemannrock\reportmanager\tests\Stubs\StubLargeExportDataSource;
 use lindemannrock\reportmanager\tests\TestCase;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -172,6 +175,259 @@ final class LargeExportGenerationTest extends TestCase
             array_fill(0, $requestCount, $batchSize),
             array_column(StubLargeExportDataSource::$exportRequests, 'limit'),
         );
+    }
+
+    public static function outputFailures(): iterable
+    {
+        yield 'final field' => ['tail', true, false];
+        yield 'header' => ['zero', false, false];
+        yield 'BOM' => ['false', true, true];
+        yield 'lost bytes' => ['discard', false, true];
+        yield 'flush' => ['flush', true, false];
+        yield 'primary failure' => ['double', false, false];
+        yield 'close' => ['close', false, true];
+    }
+
+    #[DataProvider('outputFailures')]
+    public function testIncompleteFileNeverReachesStorage(string $fault, bool $queued, bool $combined): void
+    {
+        $this->settings()->csvIncludeBom = $fault === 'false';
+        $export = $combined
+            ? $this->exports->createCombinedExport(StubLargeExportDataSource::handle(), [1, 2], 'csv')
+            : $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'csv');
+        try {
+            if ($fault === 'tail') {
+                StubLargeExportDataSource::$sharedValues = [1204 => str_repeat('X', 8192)];
+            }
+            OutputFault::$mode = $fault;
+            if ($queued) {
+                (new GenerateExportJob(['exportId' => $export->id, 'combined' => $combined]))->execute($this->createMock(QueueInterface::class));
+            } else {
+                $this->exports->generateImmediateExport($export->id, $export->uid);
+            }
+        } finally {
+            OutputFault::$mode = null;
+            StubLargeExportDataSource::$sharedValues = [];
+        }
+        $export->refresh();
+        self::assertTrue($export->isFailed());
+        if ($fault === 'double') {
+            self::assertSame('Primary flush failure.', $export->errorMessage);
+        }
+        self::assertLessThan(100, $export->progress);
+        self::assertFalse($this->exports->fileExists($export));
+        self::assertFileDoesNotExist($export->filePath);
+        self::assertDirectoryDoesNotExist(\Craft::$app->getPath()->getTempPath() . '/report-manager-work-' . $export->uid);
+        self::assertTrue($this->exports->deleteExport($export->id));
+    }
+
+    public function testShortWritesPreserveNativeRecordsAndJsonLayout(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'csv');
+        $wide = str_repeat("é;\\'\n", 400000) . 'final';
+        $csv = "\xEF\xBB\xBF\x27\x27\x27=X';B;B\n";
+        $expected = $csv . "'" . str_replace("'", "''", $wide) . "';;end\\\n";
+        $json = "[\n    {\n        \"A\": \"é�\\/\"\n    }\n]";
+        try {
+            OutputFault::$mode = 'short';
+            foreach ([
+                ['csv', ['=X', 'B', 'B'], [], $csv],
+                ['csv', ['=X', 'B', 'B'], [[$wide, '', 'end\\']], $expected],
+                ['json', ['A'], [], '[]'],
+                ['json', ['A'], [["é\xFF/"]], $json],
+            ] as [$format, $headers, $rows, $bytes]) {
+                ExportStaging::run($export, static function(ExportStaging $stage) use ($format, $headers, $rows, $bytes): void {
+                    $writer = new StreamedExportWriter($format, $headers, $stage, [
+                        'includeBom' => true, 'delimiter' => ';', 'enclosure' => "'",
+                    ]);
+                    $writer->writeRows($rows);
+                    $path = $writer->finish(count($rows));
+                    self::assertSame(hash('sha256', $bytes), hash_file('sha256', $path));
+                    if ($format === 'csv' && $rows) {
+                        $stream = fopen($path, 'rb');
+                        try {
+                            fgets($stream);
+                            self::assertSame($rows[0], fgetcsv($stream, null, ';', "'", ''));
+                        } finally {
+                            fclose($stream);
+                        }
+                    }
+                });
+            }
+        } finally {
+            OutputFault::$mode = null;
+        }
+    }
+
+    public function testMissingAcceptedRowPreventsHandoff(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'csv');
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('row count');
+        ExportStaging::run($export, static function(ExportStaging $stage): void {
+            $writer = new StreamedExportWriter('csv', ['A'], $stage);
+            try {
+                $writer->writeRows([[1]]);
+                $writer->finish(2);
+            } finally {
+                $writer->abort();
+                $writer->abort();
+            }
+        });
+    }
+
+    public static function numericOutputs(): iterable
+    {
+        foreach (['csv', 'json'] as $format) {
+            yield "$format immediate" => [$format, false, '14', '5'];
+            yield "$format queued" => [$format, true, '5', '3'];
+        }
+    }
+
+    #[DataProvider('numericOutputs')]
+    public function testNativeNumbersSurviveStandardOutput(string $format, bool $queued, string $precision, string $serialization): void
+    {
+        $values = [1234567890123.45, 123456.78, 0.1 + 0.2, 1.0, -4.0, 0.0, -1.25e-80, 1.23e+100,
+            PHP_FLOAT_MAX, PHP_FLOAT_MIN, 5e-324, 9007199254740991.0, PHP_INT_MAX, '001.00', '+1e5', '=2', ];
+        $before = [ini_get('precision'), ini_get('serialize_precision'), setlocale(LC_NUMERIC, '0')];
+        try {
+            StubLargeExportDataSource::$sharedValues = $values;
+            ini_set('precision', $precision);
+            ini_set('serialize_precision', $serialization);
+            setlocale(LC_NUMERIC, 'de_DE.UTF-8', 'fr_FR.UTF-8', 'C');
+            $export = $queued
+                ? $this->exports->createCombinedExport(StubLargeExportDataSource::handle(), [1, 2], $format)
+                : $this->exports->createExport(StubLargeExportDataSource::handle(), 1, $format);
+            if ($queued) {
+                (new GenerateExportJob(['exportId' => $export->id, 'combined' => true]))->execute($this->createMock(QueueInterface::class));
+            } else {
+                $this->exports->generateImmediateExport($export->id, $export->uid);
+            }
+            $export->refresh();
+            self::assertTrue($export->isCompleted(), (string)$export->errorMessage);
+            self::assertSame([$precision, $serialization], [ini_get('precision'), ini_get('serialize_precision')]);
+            if ($format === 'json') {
+                $actual = array_column(json_decode($this->exportContents($export), true, flags: JSON_THROW_ON_ERROR), 'Shared Value');
+            } else {
+                $actual = [];
+                $stream = $this->openExportStream($export);
+                try {
+                    fgetcsv($stream, escape: '');
+                    while (($row = fgetcsv($stream, escape: '')) !== false) {
+                        $actual[] = $row[1 + (int)$queued];
+                    }
+                } finally {
+                    fclose($stream);
+                }
+            }
+            foreach ($queued ? [0, 1205] : [0] as $offset) {
+                foreach ($values as $index => $value) {
+                    $cell = $actual[$index + $offset];
+                    if (is_float($value)) {
+                        self::assertTrue($format === 'csv' ? is_numeric($cell) : !is_string($cell));
+                        self::assertSame($value, (float)$cell);
+                    } else {
+                        self::assertSame($format === 'json' ? $value : match ($value) {
+                            '+1e5', '=2' => "'" . $value,
+                            default => (string)$value,
+                        }, $cell);
+                    }
+                }
+            }
+        } finally {
+            StubLargeExportDataSource::$sharedValues = [];
+            ini_set('precision', $before[0]);
+            ini_set('serialize_precision', $before[1]);
+            setlocale(LC_NUMERIC, $before[2]);
+        }
+    }
+
+    public static function objectCells(): iterable
+    {
+        yield 'decoded object' => ['plain', false];
+        yield 'nested arrays and objects' => ['nested', false];
+        yield 'array' => ['array', false];
+        yield 'exact nested object' => ['exact', true];
+        yield 'custom serialization' => ['callback', false];
+    }
+
+    #[DataProvider('objectCells')]
+    public function testRestrictedJsonObjectPrecisionAndFreshRetry(string $shape, bool $safe): void
+    {
+        $previous = ini_get('serialize_precision');
+        $callback = new class() implements \JsonSerializable {
+            public int $calls = 0;
+
+            public function jsonSerialize(): mixed
+            {
+                $this->calls++;
+                return (object)['amount' => 123456.78];
+            }
+        };
+        $value = json_decode('{"amount":123456.78}', flags: JSON_THROW_ON_ERROR);
+        $cell = match ($shape) {
+            'nested' => [(object)['items' => [$value]]],
+            'array' => (array)$value,
+            'exact' => (object)['items' => [(object)['amount' => 12.5, 'id' => '001.00', 'text' => "é\xff"]]],
+            'callback' => $callback,
+            default => $value,
+        };
+
+        try {
+            ini_set('serialize_precision', '5');
+            StubLargeExportDataSource::$sharedValues = [$cell];
+            foreach ([true, false] as $locked) {
+                OutputFault::$mode = $locked ? 'locked' : null;
+                $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'json');
+                $this->exports->generateImmediateExport($export->id, $export->uid);
+                $export->refresh();
+                self::assertSame('5', ini_get('serialize_precision'));
+                self::assertDirectoryDoesNotExist(\Craft::$app->getPath()->getTempPath() . '/report-manager-work-' . $export->uid);
+                if ($locked && !$safe) {
+                    self::assertTrue($export->isFailed());
+                    self::assertFalse($this->exports->fileExists($export));
+                    self::assertFileDoesNotExist($export->filePath);
+                    self::assertSame(0, $callback->calls);
+                } else {
+                    self::assertTrue($export->isCompleted(), (string)$export->errorMessage);
+                    $rows = json_decode($this->exportContents($export), flags: JSON_THROW_ON_ERROR);
+                    $result = $rows[0]->{'Shared Value'};
+                    if ($shape === 'exact') {
+                        self::assertSame(['amount' => 12.5, 'id' => '001.00', 'text' => 'é�'], (array)$result->items[0]);
+                    } else {
+                        self::assertSame(123456.78, $shape === 'nested' ? $result[0]->items[0]->amount : $result->amount);
+                    }
+                    self::assertSame($shape === 'callback' ? 1 : 0, $callback->calls);
+                }
+                self::assertTrue($this->exports->deleteExport($export->id));
+            }
+        } finally {
+            OutputFault::$mode = null;
+            StubLargeExportDataSource::$sharedValues = [];
+            ini_set('serialize_precision', $previous);
+        }
+    }
+
+    public function testNonfiniteNumbersPreventCompletionAndRestoreSettings(): void
+    {
+        $previous = ini_get('serialize_precision');
+        try {
+            ini_set('serialize_precision', '5');
+            foreach (['json', 'csv'] as $format) {
+                foreach ([INF, -INF, NAN] as $value) {
+                    StubLargeExportDataSource::$sharedValues = [1204 => $value];
+                    $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, $format);
+                    $this->exports->generateImmediateExport($export->id, $export->uid);
+                    $export->refresh();
+                    self::assertSame('5', ini_get('serialize_precision'));
+                    self::assertTrue($export->isFailed());
+                    self::assertFileDoesNotExist($export->filePath);
+                }
+            }
+        } finally {
+            StubLargeExportDataSource::$sharedValues = [];
+            ini_set('serialize_precision', $previous);
+        }
     }
 
     public function testQueueJobPublishesProgressWhileBatchesAreGenerated(): void

@@ -25,6 +25,8 @@ final class StubLargeExportDataSource implements DataSourceInterface
     /** @var list<array{entityId: int, fieldHandles: string[], limit: int, offset: int}> */
     public static array $exportRequests = [];
 
+    public static array $sharedValues = [];
+
     public static ?string $primaryEntityHandle = null;
 
     public static function handle(): string
@@ -88,6 +90,7 @@ final class StubLargeExportDataSource implements DataSourceInterface
     public static function reset(): void
     {
         self::$exportRequests = [];
+        self::$sharedValues = [];
         self::$primaryEntityHandle = null;
     }
 
@@ -201,12 +204,12 @@ final class StubLargeExportDataSource implements DataSourceInterface
         return null;
     }
 
-    /** @return array{id: int, shared: string, primary: string, secondary: string} */
+    /** @return array{id: int, shared: mixed, primary: string, secondary: string} */
     private function record(int $entityId, int $index): array
     {
         return [
             'id' => $index + 1,
-            'shared' => $index === 0 ? '=SUM(1,1)' : "shared-{$entityId}-{$index}",
+            'shared' => self::$sharedValues[$index] ?? ($index === 0 ? '=SUM(1,1)' : "shared-{$entityId}-{$index}"),
             'primary' => "primary-{$index}",
             'secondary' => "secondary-{$index}",
         ];

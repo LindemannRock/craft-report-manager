@@ -16,7 +16,13 @@ Compare the saved value in Craft with the raw CSV or JSON before opening it in a
 
 After updating Report Manager, restart long-running queue workers on every host. Recreate affected exports from the original inputs. Existing files, saved provider payloads and rows already committed by older workers keep their original values.
 
-If the problem continues, compare PHP’s `precision` and `serialize_precision` on the web and queue hosts. A locked, low `serialize_precision` can prevent a payload or work part from being saved accurately. Ask your host to allow round-trip serialization (`serialize_precision=-1`). For a custom source, check the values it returns and how the final writer formats numeric cells.
+If the problem continues, compare PHP’s `precision` and `serialize_precision` on the web and queue hosts. A locked, low `serialize_precision` can prevent Report Manager from writing a payload, a work part or a standard JSON file accurately. In that case the export can fail even if an earlier queue step succeeded. Ask your host to allow round-trip serialization (`serialize_precision=-1`). If a custom JSON export reports that it cannot verify object precision, ask the source developer to return plain arrays or `stdClass` objects and check the amounts inside them. Then generate a fresh export.
+
+## A CSV ends mid-field or an export fails while writing a temporary file
+
+Check the free space and quota for Craft’s temporary directory on the host that generated the export. Even when you save files to a volume, the worker needs enough local space for the complete file. Check the worker log for write, flush or close errors. A long response can span several lines in a CSV, so compare the last field with the original record using a CSV reader.
+
+After freeing space, let a pending retry finish. If the export failed or an older download is incomplete, generate a fresh export. Standard CSV and JSON exports check the temporary file length before copying it to storage. If a new download is still short, compare its size with the recorded file size and check the destination volume and transfer logs.
 
 ## Exports stay "Pending" and never complete
 

@@ -357,7 +357,7 @@ final class ExportStagingRecoveryTest extends TestCase
         ExportContinuation::locked($export->id, function() use ($export): void {
             ExportStaging::run($export, function(ExportStaging $outer) use ($export): void {
                 $writer = new StreamedExportWriter('csv', ['A'], $outer);
-                $path = $writer->finish();
+                $path = $writer->finish(0);
                 ExportStaging::run($export, static function(ExportStaging $inner) use ($outer): void {
                     self::assertNotSame($outer->directory, $inner->directory);
                     $other = new StreamedExportWriter('json', ['B'], $inner);

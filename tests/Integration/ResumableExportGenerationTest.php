@@ -11,6 +11,7 @@ namespace lindemannrock\reportmanager\tests\Integration;
 use Craft;
 use lindemannrock\reportmanager\events\RegisterDataSourcesEvent;
 use lindemannrock\reportmanager\export\ExportContinuation;
+use lindemannrock\reportmanager\export\OutputFault;
 use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\services\DataSourcesService;
@@ -319,6 +320,75 @@ class ResumableExportGenerationTest extends TestCase
         }
     }
 
+    public static function assemblyFormats(): iterable
+    {
+        yield 'CSV' => ['csv'];
+        yield 'JSON' => ['json'];
+    }
+
+    #[DataProvider('assemblyFormats')]
+    public function testAssemblyRetryPreservesCommittedNumbersAcrossWorkerSettings(string $format): void
+    {
+        $before = [ini_get('precision'), ini_get('serialize_precision')];
+        try {
+            ResumableExportSource::$count = 102;
+            ResumableExportSource::$values = [102 => 123456.78];
+            $export = $this->createExport($format, true);
+            self::assertTrue($this->exports->queueExportGeneration($export, true));
+            $this->step();
+            $this->step();
+            ResumableExportSource::$removed = 2;
+            ResumableExportSource::$count = 110;
+            ini_set('serialize_precision', '3');
+            for ($i = 0; $i < 5; $i++) {
+                $this->step();
+                $export->refresh();
+                $state = $export->getMetadataArray()[ExportContinuation::STATE_KEY];
+                if ($state['phase'] === 'assembly') {
+                    break;
+                }
+            }
+            self::assertSame('assembly', $state['phase']);
+            self::assertSame(202, $state['written']);
+            $work = new \lindemannrock\reportmanager\storage\ExportWorkStorage($export);
+            $last = $work->read('output-' . $state['lastOutput']);
+            self::assertSame(123456.78, $last[array_key_last($last)][2]);
+            ResumableExportSource::$values = [102 => 'edited'];
+            $message = array_shift($this->stepQueue->messages);
+            OutputFault::$mode = 'close';
+            self::assertFalse($this->stepQueue->runReserved($message, 1));
+            $export->refresh();
+            self::assertTrue($export->isProcessing());
+            self::assertFileDoesNotExist($export->filePath);
+            self::assertDirectoryDoesNotExist(Craft::$app->getPath()->getTempPath() . '/report-manager-work-' . $export->uid);
+            self::assertSame($last, $work->read('output-' . $state['lastOutput']));
+            OutputFault::$mode = null;
+            ini_set('serialize_precision', '5');
+            ini_set('precision', '5');
+            $this->freshWorker();
+            self::assertTrue($this->stepQueue->runReserved($message, 2));
+            self::assertTrue($this->stepQueue->runReserved($message, 3));
+            self::assertCount(1, $this->stepQueue->messages);
+            $this->drain($export);
+            $rows = $this->readRows($export);
+            self::assertSame(202, $export->recordCount);
+            self::assertCount(202, $rows);
+            $ids = array_values(array_diff(range(1, 102), [2]));
+            self::assertSame(array_merge($ids, $ids), array_map('intval', array_column($rows, 1)));
+            foreach ([100, 201] as $index) {
+                self::assertSame($format === 'csv' ? '123456.78' : 123456.78, $rows[$index][2]);
+            }
+            self::assertSame(['5', '5'], [ini_get('precision'), ini_get('serialize_precision')]);
+            self::assertDirectoryDoesNotExist($this->workDirectory($export));
+            self::assertTrue($this->exports->deleteExport($export->id));
+        } finally {
+            OutputFault::$mode = null;
+            ResumableExportSource::$values = [];
+            ini_set('precision', $before[0]);
+            ini_set('serialize_precision', $before[1]);
+        }
+    }
+
     public static function numericParts(): iterable
     {
         yield 'whole' => ['-1', [0.0, 1.0, -4.0], false];
@@ -374,7 +444,7 @@ class ResumableExportGenerationTest extends TestCase
             $envelope = json_decode($plain, true, flags: JSON_THROW_ON_ERROR);
             self::assertSame($this->workDirectory($export) . '/output-2', $envelope['path']);
             self::assertSame($values, array_column($envelope['value'], 1));
-            ini_set('serialize_precision', '-1');
+            ini_set('serialize_precision', $volume ? '5' : '-1');
             if (!$volume) {
                 self::assertSame(0, $this->child($this->nextJob(), "$root/spool", '-'));
             }

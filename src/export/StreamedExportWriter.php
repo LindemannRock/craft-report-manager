@@ -31,6 +31,12 @@ final class StreamedExportWriter
     /** @var resource|null */
     private $stream = null;
 
+    /** @var resource|null */
+    private $record = null;
+
+    private int $expectedBytes = 0;
+    private int $serializedRows = 0;
+
     private ?XlsxWriter $xlsxWriter = null;
 
     /** @var string[] */
@@ -90,14 +96,21 @@ final class StreamedExportWriter
                 'xlsx' => $this->writeXlsxRow($row),
                 default => throw new \LogicException("Unsupported export format: {$this->format}"),
             };
+            if ($this->format !== 'xlsx') {
+                $this->serializedRows++;
+            }
         }
     }
 
     /**
      * Finalize the output and return its temporary path.
      */
-    public function finish(): string
+    public function finish(int $expectedRows): string
     {
+        if ($this->format !== 'xlsx' && $this->serializedRows !== $expectedRows) {
+            throw new \RuntimeException('Export row count does not match the accepted rows.');
+        }
+
         if ($this->finished) {
             return $this->tempPath;
         }
@@ -110,6 +123,12 @@ final class StreamedExportWriter
         };
 
         $this->stage->verify($this->tempPath);
+        if ($this->format !== 'xlsx') {
+            clearstatcache(true, $this->tempPath);
+            if (filesize($this->tempPath) !== $this->expectedBytes) {
+                throw new \RuntimeException('Temporary export file length does not match the serialized data.');
+            }
+        }
         $this->finished = true;
 
         return $this->tempPath;
@@ -133,16 +152,26 @@ final class StreamedExportWriter
             $this->xlsxWriter = null;
         }
 
-        try {
-            $this->closeStream();
-        } catch (\Throwable) {
-            // The enclosing attempt owns final cleanup and preserves the primary error.
+        foreach ([$this->record, $this->stream] as $handle) {
+            if (is_resource($handle)) {
+                try {
+                    fclose($handle);
+                } catch (\Throwable) {
+                    // Preserve the original failure and still release the other handle.
+                }
+            }
         }
+        $this->record = $this->stream = null;
     }
 
     private function openCsv(): void
     {
         $this->stream = $this->openFileStream();
+        // Never spill the encoder to disk. A short native write can look successful.
+        $this->record = fopen('php://memory', 'w+b');
+        if ($this->record === false) {
+            throw new \RuntimeException('Unable to open the CSV record buffer.');
+        }
 
         if ($this->options['includeBom'] ?? false) {
             $this->writeBytes("\xEF\xBB\xBF");
@@ -191,20 +220,29 @@ final class StreamedExportWriter
     /** @param array<int, mixed> $row */
     private function writeCsvRow(array $row): void
     {
-        if (!is_resource($this->stream)) {
-            throw new \RuntimeException('CSV export stream is not open.');
+        $values = [];
+        foreach ($row as $value) {
+            if (is_float($value)) {
+                if (!is_finite($value)) {
+                    throw new \RuntimeException('Cannot export a nonfinite CSV number.');
+                }
+                // Guard authored strings only. A native negative exponent is numeric.
+                $values[] = sprintf('%.*H', -1, $value);
+            } else {
+                $values[] = ExportHelper::isDangerousValue($value) ? "'" . $value : $value;
+            }
         }
 
-        $delimiter = (string)($this->options['delimiter'] ?? ',');
-        $enclosure = (string)($this->options['enclosure'] ?? '"');
-        $values = array_map(
-            static fn(mixed $value): mixed => ExportHelper::isDangerousValue($value) ? "'" . $value : $value,
-            array_values($row),
-        );
-
-        if (fputcsv($this->stream, $values, $delimiter, $enclosure, '') === false) {
-            throw new \RuntimeException('Unable to write a CSV export row.');
+        $length = fputcsv($this->record, $values, $this->options['delimiter'] ?? ',', $this->options['enclosure'] ?? '"', '');
+        if (!$length || !rewind($this->record)) {
+            throw new \RuntimeException('Unable to encode a CSV export row.');
         }
+        $bytes = stream_get_contents($this->record);
+        if ($bytes === false || strlen($bytes) !== $length || !str_ends_with($bytes, "\n")
+            || !ftruncate($this->record, 0) || !rewind($this->record)) {
+            throw new \RuntimeException('Incomplete CSV export row.');
+        }
+        $this->writeBytes($bytes);
     }
 
     /** @param array<int, mixed> $row */
@@ -216,21 +254,69 @@ final class StreamedExportWriter
             $jsonRow[$header] = $row[$index] ?? null;
         }
 
-        $encoded = json_encode(
-            $jsonRow,
-            JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE,
-        );
-
-        if ($encoded === false) {
-            throw new \RuntimeException('Unable to encode an export row as JSON: ' . json_last_error_msg());
-        }
-
+        $encoded = $this->encodeJsonRow($jsonRow);
         if (!$this->firstJsonRow) {
             $this->writeBytes(',');
         }
 
         $this->writeBytes("\n    " . str_replace("\n", "\n    ", $encoded));
         $this->firstJsonRow = false;
+    }
+
+    private function encodeJsonRow(array $jsonRow): string
+    {
+        $previous = ini_get('serialize_precision');
+        try {
+            if ($previous !== '-1' && function_exists('ini_set')) {
+                ini_set('serialize_precision', '-1');
+            }
+            // Shortest round-trip mode or at least 17 significant digits can
+            // represent every finite double. Check restricted hosts before encoding.
+            $precision = (int)ini_get('serialize_precision');
+            if ($precision !== -1 && $precision < 17) {
+                $this->checkJsonPrecision($jsonRow);
+            }
+            $encoded = json_encode(
+                $jsonRow,
+                JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE,
+            );
+            if ($encoded === false) {
+                throw new \RuntimeException('Unable to encode an export row as JSON: ' . json_last_error_msg());
+            }
+        } finally {
+            if (ini_get('serialize_precision') !== $previous) {
+                ini_set('serialize_precision', $previous);
+            }
+        }
+        if (ini_get('serialize_precision') !== $previous) {
+            throw new \RuntimeException('Cannot restore export JSON precision.');
+        }
+
+        return $encoded;
+    }
+
+    private function checkJsonPrecision(mixed $value, int $depth = 0): void
+    {
+        if (is_object($value)) {
+            // Only plain objects expose their JSON contents without executing
+            // user code. Never invoke a serializer to predict a second call.
+            if ($value::class !== \stdClass::class) {
+                throw new \RuntimeException('Cannot verify export JSON object precision.');
+            }
+            $value = get_object_vars($value);
+        }
+
+        if (is_array($value)) {
+            // Bound recursive inputs by the native encoder's depth limit.
+            if ($depth >= 512) {
+                throw new \RuntimeException('Maximum export JSON depth exceeded.');
+            }
+            foreach ($value as $item) {
+                $this->checkJsonPrecision($item, $depth + 1);
+            }
+        } elseif (is_float($value) && (float)json_encode($value, JSON_THROW_ON_ERROR) !== $value) {
+            throw new \RuntimeException('Cannot preserve export JSON precision.');
+        }
     }
 
     /** @param array<int, mixed> $row */
@@ -295,18 +381,34 @@ final class StreamedExportWriter
 
     private function closeStream(): void
     {
-        if (is_resource($this->stream)) {
-            fclose($this->stream);
+        if (is_resource($this->record) && !fclose($this->record)) {
+            throw new \RuntimeException('Unable to close the CSV record buffer.');
         }
-
+        $this->record = null;
+        if (!is_resource($this->stream) || !fflush($this->stream)) {
+            throw new \RuntimeException('Unable to flush the temporary export file.');
+        }
+        if (!fclose($this->stream)) {
+            throw new \RuntimeException('Unable to close the temporary export file.');
+        }
         $this->stream = null;
     }
 
     private function writeBytes(string $bytes): void
     {
-        if (!is_resource($this->stream) || fwrite($this->stream, $bytes) === false) {
-            throw new \RuntimeException('Unable to write to the temporary export file.');
+        if (!is_resource($this->stream)) {
+            throw new \RuntimeException('Export stream is not open.');
         }
+        $length = strlen($bytes);
+        $offset = 0;
+        while ($offset < $length) {
+            $written = fwrite($this->stream, substr($bytes, $offset, 65536));
+            if ($written === false || $written <= 0) {
+                throw new \RuntimeException('Unable to write to the temporary export file.');
+            }
+            $offset += $written;
+        }
+        $this->expectedBytes += $length;
     }
 
     private function sanitizeSheetTitle(string $title): string

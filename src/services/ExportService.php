@@ -934,7 +934,7 @@ class ExportService extends Component
                 throw new \RuntimeException('The export data source did not provide column headers.');
             }
 
-            $file = $this->_writeExportTempFile($export, $writer->finish());
+            $file = $this->_writeExportTempFile($export, $writer->finish($recordCount));
 
             return [
                 'path' => $file['path'],
@@ -1028,7 +1028,7 @@ class ExportService extends Component
                 );
             }
 
-            $file = $this->_writeExportTempFile($export, $writer->finish());
+            $file = $this->_writeExportTempFile($export, $writer->finish($recordCount));
 
             return [
                 'path' => $file['path'],

@@ -288,7 +288,7 @@ class ExportContinuation
                     $progressCallback(95 + (int)(3 * ($part - $state['firstOutput'] + 1) / ($state['lastOutput'] - $state['firstOutput'] + 1)));
                 }
             }
-            $path = $writer->finish();
+            $path = $writer->finish($state['written']);
             $this->requireTime($started, 300);
             $result = $publish($export, $path);
             $this->boundary('publication');
