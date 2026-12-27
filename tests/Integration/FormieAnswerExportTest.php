@@ -119,8 +119,8 @@ final class FormieAnswerExportTest extends FormieExportTestCase
     {
         $form = $this->answerForm([$this->tableQuestion(), $this->question('guests', Repeater::class, [
             $this->question('guest'), $this->question('hiddenAnswer') + ['enabled' => false],
-        ]), ['handle' => 'longItems', 'label' => 'Long items'] + $this->tableQuestion()]);
-        $rows = [];
+        ]), ['handle' => 'longitems', 'label' => 'Longitems'] + $this->tableQuestion()]);
+        $rows = $longRows = [];
         $source = new FormieDataSource();
         $legacy = new ReflectionMethod($source, 'legacyValue');
         foreach ([254, 255] as $count) {
@@ -134,21 +134,43 @@ final class FormieAnswerExportTest extends FormieExportTestCase
             }
             // Include the separator and zero in each projected UTF-16 length.
             $length = $count === 254 ? 32767 : 32768;
-            $long = str_repeat('x', $length - 3);
+            $long = '😀' . str_repeat('x', $length - 5);
             $saved = $this->saveAnswers($form, [
-                'items' => $items, 'guests' => $guests, 'longItems' => [['col1' => '0', 'col2' => $long]],
+                'items' => $items, 'guests' => $guests, 'longitems' => [['col1' => '0', 'col2' => $long]],
             ]);
-            self::assertTrue("$long, 0" === $source->exportToArray($form->id, ['longItems'])['rows'][0][0]);
+            self::assertTrue("$long, 0" === $source->exportToArray($form->id, ['longitems'])['rows'][0][0]);
             foreach (['items' => $lines, 'guests' => $names] as $handle => $expected) {
                 $value = $saved->getFieldValue($handle);
                 self::assertCount($count, $value);
                 $value[0]['unknown'] = 'excluded';
                 self::assertTrue(implode("\n", $expected) === $legacy->invoke($source, $saved->getFieldByHandle($handle), $saved, $value));
             }
+            if ($count === 254) {
+                $this->checkDelivery($form, ['Items', 'Guests', 'Longitems'], [[implode("\n", $lines), implode("\n", $names), "$long, 0"]], []);
+            }
+            array_unshift($longRows, ["$long, 0"]);
             array_unshift($rows, [implode("\n", $lines), implode("\n", $names)]);
         }
         self::assertTrue($rows === $source->exportToArray($form->id, ['items', 'guests'])['rows']);
-        $this->checkDelivery($form, ['Items', 'Guests'], $rows, []);
+        $this->checkDelivery($form, ['Items', 'Guests'], $rows, [], 'A');
+        $this->checkDelivery($form, ['Guests'], array_map(static fn($row) => [$row[1]], $rows), [], 'A');
+        $this->checkDelivery($form, ['Longitems'], $longRows, [], 'A');
+    }
+
+    public function testSavedMultilineTextAndOverlappingEscapes(): void
+    {
+        $form = $this->answerForm([$this->question('note', MultiLineText::class)]);
+        $rows = [];
+        foreach (["日本 😀\r\n_x0041_\rEnd", '_x0041_x0042_'] as $index => $note) {
+            $saved = $this->saveAnswers($form, ['note' => $note]);
+            // Formie 3 normalizes multiline values when saving the submission.
+            if (!method_exists($saved, 'getFieldValueForReport')) {
+                $note = str_replace(["\r\n", "\r"], "\n", $note);
+            }
+            self::assertSame($note, $saved->getFieldValue('note'));
+            array_unshift($rows, [$note]);
+            $this->checkDelivery($form, ['Note'], $rows, [], $index === 0 ? null : 'A');
+        }
     }
 
     public function testMissingLabelsAndRestrictedSelectionsRespectSavedValues(): void

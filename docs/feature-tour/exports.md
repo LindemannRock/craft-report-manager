@@ -12,6 +12,10 @@ An **export** is a single generated file produced from a report (or a scheduled 
 
 Which formats are offered is controlled by the CSV / JSON / Excel toggles in **Settings → Interface**. The pre-selected format for new reports is set by **Default Export Format** in **Settings → Export**.
 
+**Choosing Excel for a standard report** — Phone numbers, leading zeros and other values supplied as text stay text, even when they start with `=`. Native numbers stay numeric when Excel can represent them within 15 significant digits and the value survives conversion exactly. If a cell cannot be preserved, generation stops before publication. For large Formie answers, [check the spreadsheet limits](../resources/troubleshooting.md#a-standard-excel-export-fails).
+
+The first row stays frozen on the first sheet. Columns start at a fixed width of 18, so widen a column to see a long identifier. After 1,048,575 records the next sheet starts with data in row 1. Use the first sheet’s column order when importing subsequent sheets.
+
 Entry and Category Number fields export as text. For example, a value of `123456.78` stays `123456.78` even when PHP normally displays fewer digits. The export uses the value Craft returns, so a field displayed as `12.50` may appear as `12.5`. CSV readers can apply their own formatting when they open the file.
 
 ## How Generation Works

@@ -19,6 +19,7 @@ use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\services\DataSourcesService;
 use lindemannrock\reportmanager\storage\ExportStaging;
 use lindemannrock\reportmanager\tests\Stubs\StubLargeExportDataSource;
+use lindemannrock\reportmanager\tests\Support\WorkbookReader;
 use lindemannrock\reportmanager\tests\TestCase;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -257,6 +258,101 @@ final class LargeExportGenerationTest extends TestCase
         } finally {
             OutputFault::$mode = null;
         }
+    }
+
+    public function testWorkbookPreservesTypedCellsAndLiteralText(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        $previous = ini_get('precision');
+        try {
+            ini_set('precision', '5');
+            ExportStaging::run($export, static function(ExportStaging $stage): void {
+                $row = ["\r\n\r اليابان 😀", '_x0041_', '_x005F_', '=1+1', '+971500000000', '001', '1e6',
+                    '12345678901234567890', true, false, null, '', 123456.78, 1.23456789123456, 0, -1.25e-80,
+                    str_repeat('😀', 16383) . 'a', str_repeat("\n", 253), ];
+                $headers = array_map('strval', array_keys($row));
+                $headers[0] = "=Header\r_x0041_";
+                $writer = new StreamedExportWriter('xlsx', $headers, $stage, ['sheetTitle' => 'Survey/日本 😀']);
+                $input = $row;
+                $input[3] = new class() implements \Stringable {
+                    public function __toString(): string
+                    {
+                        return '=1+1';
+                    }
+                };
+                $writer->writeRows([$input]);
+                $path = $writer->finish(1);
+                self::assertSame([$headers, $row], iterator_to_array(WorkbookReader::rows($path, [2], count($row), ['Survey_日本 😀'])));
+                self::assertSame($path, $writer->finish(1));
+            });
+        } finally {
+            ini_set('precision', $previous);
+        }
+    }
+
+    public function testUnrepresentableWorkbookCellsNeverReachPublication(): void
+    {
+        foreach ([PHP_INT_MAX, 0.1 + 0.2, 5e-324, INF, str_repeat('😀', 16384), str_repeat("\n", 254), '_x0041_x0042_'] as $value) {
+            StubLargeExportDataSource::$sharedValues = [1 => $value];
+            $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+            $this->exports->generateImmediateExport($export->id, $export->uid);
+            $export->refresh();
+            self::assertTrue($export->isFailed());
+            self::assertMatchesRegularExpression('/^XLSX sheet 1 cell B3 cannot preserve (text|value)\.$/', $export->errorMessage);
+            self::assertFileDoesNotExist($export->filePath);
+        }
+    }
+
+    public function testWorkbookRequiresExactCountAndPrivateReservation(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        foreach (['missing', 'mode', 'link', 'History', '_x0041_', 'oversize'] as $case) {
+            ExportStaging::run($export, static function(ExportStaging $stage) use ($case): void {
+                try {
+                    $title = $case === 'oversize' ? str_repeat('😀', 16) : $case;
+                    $writer = new StreamedExportWriter('xlsx', ['ID'], $stage, ['sheetTitle' => $title]);
+                    if ($case === 'mode') {
+                        self::assertTrue(chmod($stage->directory . '/output', 0644));
+                    } elseif ($case === 'link') {
+                        self::assertTrue(link($stage->directory . '/output', $stage->directory . '/alias'));
+                    }
+                    $writer->finish($case === 'missing' ? 1 : 0);
+                    self::fail('Unexpected workbook handoff.');
+                } catch (\RuntimeException $error) {
+                    self::assertStringContainsString(match ($case) {
+                        'missing' => 'row count',
+                        'link', 'mode' => 'Unsafe',
+                        default => 'sheet 1 name',
+                    }, $error->getMessage());
+                }
+            });
+        }
+    }
+
+    public function testWorkbookCoversLastColumnAndRolloverWithoutRepeatingHeader(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        ExportStaging::run($export, static function(ExportStaging $stage): void {
+            $row = range(1, 16384);
+            $headers = array_map('strval', $row);
+            $writer = new StreamedExportWriter('xlsx', $headers, $stage);
+            $writer->writeRows([$row]);
+            self::assertSame([$headers, $row], iterator_to_array(WorkbookReader::rows($writer->finish(1), [2], 16384)));
+        });
+        ExportStaging::run($export, static function(ExportStaging $stage): void {
+            $writer = new StreamedExportWriter('xlsx', ['ID'], $stage, ['sheetTitle' => 'Sheet2']);
+            for ($i = 1; $i <= 1048576; $i++) {
+                $writer->writeRows([[$i]]);
+            }
+            $index = 0;
+            foreach (WorkbookReader::rows($writer->finish(1048576), [1048576, 1], 1, ['Sheet2', 'Sheet3']) as $row) {
+                if ($row !== [$index ?: 'ID']) {
+                    self::fail("Unexpected rollover value at $index.");
+                }
+                $index++;
+            }
+            self::assertSame(1048577, $index);
+        });
     }
 
     public function testMissingAcceptedRowPreventsHandoff(): void

@@ -16,7 +16,7 @@ Updating Report Manager leaves existing files and previously prepared queue rows
 
 Earlier Formie 3 reports could show `Array` for each Table or Repeater row and leave related elements or uploads blank. Update Report Manager on the web server and queue workers, then start a fresh export. Downloading a completed export again gives you the original file.
 
-If a relationship is still blank, check that Formie can retrieve the selected element on the submission’s site. For unusually long tables, compare the CSV or JSON with the submission. A spreadsheet cell can exceed Excel’s limit of 253 line feeds or 32,767 characters.
+If a relationship is still blank, check that Formie can retrieve the selected element on the submission’s site. For unusually long tables, compare the CSV or JSON with the submission. A spreadsheet cell can exceed Excel’s limit of 253 line feeds or 32,767 UTF-16 units.
 
 ## An Agree column changed after an update
 
@@ -47,6 +47,17 @@ Open the export details and check the recorded storage location. A worker can fi
 - **After an interruption** — Let pending retries finish. If the export fails, keep the record and logs while you investigate. A previous upload can still exist. Avoid overwriting it or moving files by hand. Once storage is healthy, request a new export. Review retention before deleting the failed record, since deletion also targets its recorded file.
 
 Updating workers leaves older completed files unchanged. If the downloaded byte count differs from the size in the export details, regenerate the export from its original source.
+
+## A standard Excel export fails
+
+Check the export details or ask an administrator to look up the export ID in the worker log. A location such as `sheet 1 cell B3` points to the second column of the second data row. A combined report adds a source column at the left.
+
+- **Long answers** — Choose JSON to keep the report text together. Excel allows 253 line feeds and 32,767 UTF-16 units per cell. A 255-row Table or Repeater already needs 254 separators. Line breaks inside answers count too, and an emoji can use two units.
+- **Literal text or numbers** — Overlapping Excel escape sequences such as `_x0041_x0042_` can change on opening. A custom source can also supply a number that would round in Excel. Use JSON for text and check the source value before relying on spreadsheet calculations.
+- **Sheet name** — Excel reserves `History`. Escape sequences and names longer than 31 UTF-16 units after shortening can also prevent generation. Use another format if the source name cannot change.
+- **Incomplete workbook** — Check the worker’s temporary storage, quotas and write permissions. Allow space for both the uncompressed worksheet and the finished archive. After fixing storage, start a fresh export.
+
+Older files can contain a partial sheet, rounded numbers or changed line endings even if they open. Regenerate affected reports from the original records. Keep submission contents out of support requests.
 
 ## A provider workbook fails or an older XLSX won’t open
 

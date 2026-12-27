@@ -9,32 +9,29 @@
 declare(strict_types=1);
 
 // Process-local fault boundaries inside actual writers. Never installed in the PHPUnit process.
-namespace OpenSpout\Common\Helper {
-    function file_put_contents(string $path, string $bytes): int|false
+namespace lindemannrock\base\export {
+    function fwrite($stream, string $bytes): int|false
     {
-        if ($_SERVER['argv'][3] === 'init') {
+        $event = $_SERVER['argv'][3];
+        if ($event === 'init') {
             throw new \RuntimeException('Interrupted XLSX initialization');
         }
-        if ($_SERVER['argv'][3] === 'quota') {
+        if ($event === 'quota') {
             pcntl_signal(SIGXFSZ, SIG_IGN);
             if (!posix_setrlimit(POSIX_RLIMIT_FSIZE, 0, POSIX_RLIMIT_INFINITY)) {
                 throw new \RuntimeException('Cannot install process file limit.');
             }
             try {
-                return @\file_put_contents($path, $bytes);
+                return @\fwrite($stream, $bytes);
             } finally {
                 posix_setrlimit(POSIX_RLIMIT_FSIZE, POSIX_RLIMIT_INFINITY, POSIX_RLIMIT_INFINITY);
             }
         }
-        return \file_put_contents($path, $bytes);
-    }
-}
-
-namespace OpenSpout\Writer\XLSX\Helper {
-    function fwrite($stream, string $bytes): int|false
-    {
+        if ($event === 'short' && str_ends_with($bytes, '</worksheet>')) {
+            return \fwrite($stream, $bytes, strlen($bytes) - 1);
+        }
         $result = \fwrite($stream, $bytes);
-        if ($_SERVER['argv'][3] === 'close') {
+        if ($event === 'close' && str_ends_with($bytes, '</worksheet>')) {
             posix_kill(posix_getpid(), SIGKILL);
         }
         return $result;

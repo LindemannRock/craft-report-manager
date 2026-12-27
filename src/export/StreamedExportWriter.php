@@ -8,14 +8,9 @@
 
 namespace lindemannrock\reportmanager\export;
 
+use lindemannrock\base\export\StreamingXlsxWriter;
 use lindemannrock\base\helpers\ExportHelper;
 use lindemannrock\reportmanager\storage\ExportStaging;
-use OpenSpout\Common\Entity\Cell;
-use OpenSpout\Common\Entity\Cell\StringCell;
-use OpenSpout\Common\Entity\Row;
-use OpenSpout\Common\Entity\Style\Style;
-use OpenSpout\Writer\XLSX\Entity\SheetView;
-use OpenSpout\Writer\XLSX\Writer as XlsxWriter;
 
 /**
  * Disk-backed writer for bounded standard exports.
@@ -37,13 +32,12 @@ final class StreamedExportWriter
     private int $expectedBytes = 0;
     private int $serializedRows = 0;
 
-    private ?XlsxWriter $xlsxWriter = null;
+    private ?StreamingXlsxWriter $xlsxWriter = null;
 
     /** @var string[] */
     private array $headers;
 
-    /** @var int[] */
-    private array $columnWidths = [];
+    private array $reservation = [];
 
     private string $tempPath;
 
@@ -96,9 +90,7 @@ final class StreamedExportWriter
                 'xlsx' => $this->writeXlsxRow($row),
                 default => throw new \LogicException("Unsupported export format: {$this->format}"),
             };
-            if ($this->format !== 'xlsx') {
-                $this->serializedRows++;
-            }
+            $this->serializedRows++;
         }
     }
 
@@ -107,7 +99,7 @@ final class StreamedExportWriter
      */
     public function finish(int $expectedRows): string
     {
-        if ($this->format !== 'xlsx' && $this->serializedRows !== $expectedRows) {
+        if ($this->serializedRows !== $expectedRows) {
             throw new \RuntimeException('Export row count does not match the accepted rows.');
         }
 
@@ -123,11 +115,9 @@ final class StreamedExportWriter
         };
 
         $this->stage->verify($this->tempPath);
-        if ($this->format !== 'xlsx') {
-            clearstatcache(true, $this->tempPath);
-            if (filesize($this->tempPath) !== $this->expectedBytes) {
-                throw new \RuntimeException('Temporary export file length does not match the serialized data.');
-            }
+        clearstatcache(true, $this->tempPath);
+        if (filesize($this->tempPath) !== $this->expectedBytes) {
+            throw new \RuntimeException('Temporary export file length does not match the serialized data.');
         }
         $this->finished = true;
 
@@ -145,7 +135,7 @@ final class StreamedExportWriter
 
         if ($this->xlsxWriter !== null) {
             try {
-                $this->xlsxWriter->close();
+                $this->xlsxWriter->abort();
             } catch (\Throwable) {
                 // The original generation exception is more useful.
             }
@@ -188,21 +178,27 @@ final class StreamedExportWriter
 
     private function openXlsx(): void
     {
-        $xlsxOptions = new \OpenSpout\Writer\XLSX\Options();
-        $xlsxOptions->setTempFolder($this->stage->directory);
-        $this->xlsxWriter = new XlsxWriter($xlsxOptions);
-        $this->xlsxWriter->openToFile($this->tempPath);
+        $this->reservation = $this->identity($this->tempPath, 0);
+        $this->xlsxWriter = new StreamingXlsxWriter($this->stage->directory);
+        $this->xlsxWriter->beginSheet(
+            $this->sanitizeSheetTitle((string)($this->options['sheetTitle'] ?? 'Export')),
+            $this->headers,
+            filter: false,
+            rollover: true,
+        );
+    }
 
-        $sheet = $this->xlsxWriter->getCurrentSheet();
-        $sheet->setName($this->sanitizeSheetTitle((string)($this->options['sheetTitle'] ?? 'Export')));
-        $sheet->setSheetView((new SheetView())->setFreezeRow(2));
-
-        $headerStyle = (new Style())
-            ->setFontBold()
-            ->setBackgroundColor('E5E7EB');
-
-        $this->updateColumnWidths($this->headers);
-        $this->xlsxWriter->addRow($this->createXlsxRow($this->headers, $headerStyle));
+    /** @return array{int, int} Device and inode inside this private attempt. */
+    private function identity(string $path, int $bytes): array
+    {
+        clearstatcache(true);
+        $stat = lstat($path);
+        if (!$stat || dirname($path) !== $this->stage->directory || realpath($path) !== $path
+            || ($stat['mode'] & 0177777) !== 0100600 || $stat['nlink'] !== 1 || !$stat['ino']
+            || $stat['uid'] !== fileowner($this->stage->directory) || $stat['size'] !== $bytes) {
+            throw new \RuntimeException('Unsafe XLSX file.');
+        }
+        return [$stat['dev'], $stat['ino']];
     }
 
     /** @return resource */
@@ -327,35 +323,12 @@ final class StreamedExportWriter
         }
 
         $values = array_values($row);
-        $this->updateColumnWidths($values);
-        $this->xlsxWriter->addRow($this->createXlsxRow($values));
-    }
-
-    /**
-     * Keep string cells explicit so values beginning with `=` are never
-     * interpreted as formulas by the spreadsheet writer.
-     *
-     * @param array<int, mixed> $values
-     */
-    private function createXlsxRow(array $values, ?Style $style = null): Row
-    {
-        $cells = array_map(
-            static fn(mixed $value): Cell => is_string($value)
-                ? new StringCell($value, null)
-                : Cell::fromValue(is_scalar($value) || $value === null ? $value : (string)$value),
-            $values,
-        );
-
-        return new Row($cells, $style);
-    }
-
-    /** @param array<int, mixed> $values */
-    private function updateColumnWidths(array $values): void
-    {
         foreach ($values as $index => $value) {
-            $length = mb_strlen((string)$value);
-            $this->columnWidths[$index] = max($this->columnWidths[$index] ?? 0, $length);
+            if ($value instanceof \Stringable) {
+                $values[$index] = (string)$value;
+            }
         }
+        $this->xlsxWriter->row($values);
     }
 
     private function closeJson(): void
@@ -367,16 +340,33 @@ final class StreamedExportWriter
     private function closeXlsx(): void
     {
         if ($this->xlsxWriter === null) {
-            return;
+            throw new \RuntimeException('XLSX export writer is not open.');
         }
 
-        $sheet = $this->xlsxWriter->getCurrentSheet();
-        foreach ($this->columnWidths as $index => $length) {
-            $sheet->setColumnWidth((float)min(60, max(10, $length + 2)), $index + 1);
-        }
-
-        $this->xlsxWriter->close();
+        $this->xlsxWriter->endSheet();
+        $result = $this->xlsxWriter->finish();
         $this->xlsxWriter = null;
+        // Only the first physical sheet has a header.
+        $remaining = $this->serializedRows + 1;
+        foreach ($result['sheets'] as $sheet) {
+            if ($remaining <= 0 || $sheet['rows'] !== min(1048576, $remaining)
+                || $sheet['columns'] !== count($this->headers)) {
+                throw new \RuntimeException('Unexpected XLSX dimensions.');
+            }
+            $remaining -= $sheet['rows'];
+        }
+        $path = $result['path'];
+        $this->expectedBytes = $result['bytes'];
+        // Adopt only the verified file over our original empty reservation.
+        $identity = $this->identity($path, $this->expectedBytes);
+        $this->stage->verify($this->tempPath);
+        if ($remaining !== 0 || $this->expectedBytes <= 0
+            || $this->reservation !== $this->identity($this->tempPath, 0)
+            || !rename($path, $this->tempPath)
+            || $identity !== $this->identity($this->tempPath, $this->expectedBytes)
+            || hash_file('sha256', $this->tempPath) !== $result['sha256']) {
+            throw new \RuntimeException('Cannot adopt verified XLSX output.');
+        }
     }
 
     private function closeStream(): void

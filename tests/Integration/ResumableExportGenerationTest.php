@@ -20,6 +20,7 @@ use lindemannrock\reportmanager\tests\Stubs\ResumableExportSource;
 use lindemannrock\reportmanager\tests\Support\ControlledExportContinuation;
 use lindemannrock\reportmanager\tests\Support\ControlledExportService;
 use lindemannrock\reportmanager\tests\Support\ExportStepQueue;
+use lindemannrock\reportmanager\tests\Support\WorkbookReader;
 use lindemannrock\reportmanager\tests\TestCase;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -325,6 +326,7 @@ class ResumableExportGenerationTest extends TestCase
     {
         yield 'CSV' => ['csv'];
         yield 'JSON' => ['json'];
+        yield 'XLSX' => ['xlsx'];
     }
 
     #[DataProvider('assemblyFormats')]
@@ -895,6 +897,9 @@ class ResumableExportGenerationTest extends TestCase
         yield 'XLSX' => ['xlsx'];
     }
 
+    // Measure the worker's absolute PHP peak without retaining unrelated test fixtures.
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
     #[DataProvider('benchmarkFormats')]
     public function testRepresentativeAssemblyHasBoundedMemoryAndExecutionHeadroom(string $format): void
     {
@@ -932,18 +937,22 @@ class ResumableExportGenerationTest extends TestCase
             $count++;
         };
         if ($format === 'xlsx') {
-            $reader = new \OpenSpout\Reader\XLSX\Reader();
-            $reader->open($export->filePath);
-            try {
-                foreach ($reader->getSheetIterator() as $sheet) {
-                    foreach ($sheet->getRowIterator() as $index => $row) {
-                        if ($index > 1) {
-                            $check($row->toArray());
-                        }
-                    }
+            $headers = ['Item Name', 'ID', 'Value'];
+            $tail = [];
+            for ($column = 2; $column < 30; $column++) {
+                $headers[] = 'Value ' . $column;
+                $tail[] = str_repeat('قيمة نموذجية English value ', 4) . $column;
+            }
+            foreach (WorkbookReader::rows($export->filePath, [22930], 31) as $index => $row) {
+                if ($index === 0) {
+                    self::assertSame($headers, $row);
+                    continue;
                 }
-            } finally {
-                $reader->close();
+                $entity = $index <= 11482 ? 1 : 2;
+                $id = $entity === 1 ? $index : $index - 11482;
+                $value = $id === 1 ? '=1+1' : 'العربية English ' . $entity;
+                $valid = $valid && $row === ['Form ' . $entity, $id, $value, ...$tail];
+                $check($row);
             }
         } elseif ($format === 'csv') {
             $stream = fopen($export->filePath, 'rb');

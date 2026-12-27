@@ -431,10 +431,17 @@ final class ExportStagingRecoveryTest extends TestCase
         self::assertDirectoryDoesNotExist($this->stage($export));
     }
 
-    public function testFileLimitDuringWriterConstructionAllowsCleanRetry(): void
+    public static function worksheetFailures(): iterable
+    {
+        yield ['quota'];
+        yield ['short'];
+    }
+
+    #[DataProvider('worksheetFailures')]
+    public function testWorksheetFailureAllowsCleanRetry(string $event): void
     {
         $export = $this->exports->createExport(Source::handle(), 1, 'xlsx');
-        $this->worker($export, 'a', 'quota');
+        $this->worker($export, 'a', $event);
         self::assertTrue(ExportRecord::findOne($export->id)->isFailed());
         self::assertFileDoesNotExist($export->filePath);
         self::assertDirectoryDoesNotExist($this->stage($export));

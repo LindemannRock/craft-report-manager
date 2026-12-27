@@ -22,14 +22,13 @@ use lindemannrock\reportmanager\storage\ExportWorkStorage;
 use lindemannrock\reportmanager\tests\TestCase;
 use verbb\formie\elements\Form;
 use verbb\formie\fields\SingleLineText;
-use ZipArchive;
 
 /**
  * @since 5.7.0
  */
 abstract class FormieExportTestCase extends TestCase
 {
-    protected function checkDelivery(Form $form, array $labels, array $expected, array $sensitive): void
+    protected function checkDelivery(Form $form, array $labels, array $expected, array $sensitive, ?string $blockedCell = null): void
     {
         $request = Craft::$app->getRequest();
         $response = Craft::$app->getResponse();
@@ -56,17 +55,25 @@ abstract class FormieExportTestCase extends TestCase
                             ? $this->exports->createCombinedExport('formie', [$form->id], $format, $options)
                             : $this->exports->createExport('formie', $form->id, $format, $options);
                         try {
+                            $blocked = $format === 'xlsx' && $blockedCell !== null;
+                            $cell = $blocked ? chr(ord($blockedCell) + (int)$combined) . '2' : null;
                             if ($queued) {
-                                $this->runQueue($steps, $export, $headers, $rows, $sensitive);
+                                $this->runQueue($steps, $export, $headers, $rows, $sensitive, $cell);
                             } else {
                                 self::assertNotNull($this->exports->generateImmediateExport($export->id, $export->uid));
                             }
                             $export->refresh();
+                            if ($blocked) {
+                                self::assertTrue($export->isFailed());
+                                self::assertSame($queued ? ExportContinuation::failureMessage() : "XLSX sheet 1 cell $cell cannot preserve text.", $export->errorMessage);
+                                self::assertFileDoesNotExist($export->filePath);
+                                continue;
+                            }
                             self::assertTrue($export->isCompleted() && (int)$export->recordCount === count($rows));
                             $download = $this->download($export);
                             self::assertTrue(hash_file('sha256', $export->filePath) === hash('sha256', $download));
                             self::assertSame((int)$export->fileSize, strlen($download));
-                            $parsed = $this->parseDownload($format, $download, $headers);
+                            $parsed = $this->parseDownload($format, $download, $headers, count($rows));
                             $this->checkRows($parsed, $rows, $sensitive);
                         } finally {
                             self::assertTrue($this->exports->deleteExport($export->id));
@@ -81,16 +88,25 @@ abstract class FormieExportTestCase extends TestCase
         }
     }
 
-    private function runQueue(ExportStepQueue $queue, ExportRecord $export, array $headers, array $rows, array $sensitive): void
+    private function runQueue(ExportStepQueue $queue, ExportRecord $export, array $headers, array $rows, array $sensitive, ?string $cell): void
     {
         self::assertTrue($this->exports->queueExportGeneration($export));
         $checked = false;
         for ($step = 0; $queue->messages !== [] && $step < 20; $step++) {
             $job = $queue->serializer->unserialize(array_shift($queue->messages));
-            $job->execute($queue);
+            self::assertInstanceOf(\lindemannrock\reportmanager\jobs\GenerateExportJob::class, $job);
+            try {
+                $job->execute($queue);
+            } catch (\RuntimeException $error) {
+                if (!$checked || $cell === null) {
+                    throw $error;
+                }
+                self::assertSame("XLSX sheet 1 cell $cell cannot preserve text.", $error->getPrevious()?->getMessage());
+                self::assertFalse($job->canRetry(3, $error));
+            }
             $export->refresh();
             $state = $export->getMetadataArray()[ExportContinuation::STATE_KEY] ?? [];
-            if (($state['phase'] ?? null) === 'assembly') {
+            if (!$checked && ($state['phase'] ?? null) === 'assembly') {
                 $work = new ExportWorkStorage($export);
                 self::assertTrue($work->read('plan')['headers'] === $headers);
                 $pending = [];
@@ -126,7 +142,7 @@ abstract class FormieExportTestCase extends TestCase
         }
     }
 
-    private function parseDownload(string $format, string $bytes, array $headers): array
+    private function parseDownload(string $format, string $bytes, array $headers, int $count): array
     {
         if ($format === 'json') {
             $records = json_decode($bytes, true, flags: JSON_THROW_ON_ERROR);
@@ -151,21 +167,11 @@ abstract class FormieExportTestCase extends TestCase
         } else {
             $path = $this->createTrackedTempDirectory('form-workbook-') . '/report.xlsx';
             file_put_contents($path, $bytes);
-            $zip = new ZipArchive();
-            self::assertTrue($zip->open($path, ZipArchive::CHECKCONS) === true);
-            try {
-                $xml = simplexml_load_string($zip->getFromName('xl/worksheets/sheet1.xml'), options: LIBXML_NONET);
-                foreach ($xml->sheetData->row as $row) {
-                    $cells = array_fill(0, count($headers), '');
-                    foreach ($row->c as $cell) {
-                        $column = ord((string)$cell['r']) - ord('A');
-                        self::assertTrue(!isset($cell->f) && (string)$cell['r'] === chr(65 + $column) . (count($rows) + 1));
-                        $cells[$column] = (string)$cell->is->t;
-                    }
-                    $rows[] = $cells;
+            foreach (WorkbookReader::rows($path, [$count + 1], count($headers)) as $cells) {
+                foreach ($cells as $cell) {
+                    self::assertIsString($cell);
                 }
-            } finally {
-                $zip->close();
+                $rows[] = $cells;
             }
         }
         self::assertTrue(array_shift($rows) === $headers);

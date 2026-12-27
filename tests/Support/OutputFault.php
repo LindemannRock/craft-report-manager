@@ -69,3 +69,8 @@ function ini_set(string $option, string $value): string|false
 
     return \ini_set($option, $value);
 }
+
+function rename(string $from, string $to): bool
+{
+    return OutputFault::$mode !== 'close' && \rename($from, $to);
+}

@@ -32,8 +32,7 @@
         "php": "^8.2",
         "craftcms/cms": "^5.12.7",
         "lindemannrock/craft-plugin-base": "^5.43.0",
-        "lindemannrock/craft-logging-library": "^5.21.3",
-        "openspout/openspout": "^4.28.5"
+        "lindemannrock/craft-logging-library": "^5.21.3"
     },
     "require-dev": {
         "craftcms/ecs": "dev-main",
