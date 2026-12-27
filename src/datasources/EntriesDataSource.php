@@ -413,7 +413,7 @@ class EntriesDataSource extends BaseDataSource implements ResumableDataSourceInt
             'dateUpdated' => $this->formatExportDate($entry->dateUpdated),
             'postDate' => $this->formatExportDate($entry->postDate),
             'expiryDate' => $this->formatExportDate($entry->expiryDate),
-            default => $this->formatExportValue($entry->getFieldValue($handle)),
+            default => $this->formatCraftField($entry, $handle),
         };
     }
 }

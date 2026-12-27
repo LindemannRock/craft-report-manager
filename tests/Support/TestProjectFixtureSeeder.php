@@ -53,9 +53,24 @@ final readonly class TestProjectFixtureSeeder
             $number = new \craft\fields\Number(['name' => ucfirst($handle), 'handle' => $handle, 'decimals' => 2]);
             $this->save(Craft::$app->getFields()->saveField($number), $number, 'number field');
         }
+        foreach ([
+            new \craft\fields\Json(['name' => 'Details', 'handle' => 'details']),
+            new \craft\fields\Lightswitch(['name' => 'Off', 'handle' => 'switchOff']),
+            new \craft\fields\Lightswitch(['name' => 'On', 'handle' => 'switchOn']),
+            new \craft\fields\Lightswitch(['name' => 'Default', 'handle' => 'switchDefault', 'default' => true]),
+            new \craft\fields\Time(['name' => 'Clock', 'handle' => 'clockTime']),
+            new \craft\fields\Time(['name' => 'Midnight', 'handle' => 'midnightTime']),
+            new \craft\fields\Time(['name' => 'Unset', 'handle' => 'unsetTime']),
+            new \craft\fields\Date(['name' => 'Dated', 'handle' => 'datedValue', 'showTime' => true]),
+        ] as $field) {
+            $this->save(Craft::$app->getFields()->saveField($field), $field, 'custom field');
+        }
         [$section, $entryType] = $this->seedSection($sites);
         $entry = $this->seedEntry($sites[0], $section, $entryType);
         $group = $this->seedCategoryGroup($sites);
+        [$other, $otherType] = $this->seedSection($sites, true);
+        $this->seedEntry($sites[0], $other, $otherType, true);
+        $this->seedCategoryGroup($sites, true);
         $form = $this->seedFormie($sites[0]);
 
         return [
@@ -104,18 +119,18 @@ final readonly class TestProjectFixtureSeeder
     }
 
     /** @param list<Site> $sites @return array{Section, EntryType} */
-    private function seedSection(array $sites): array
+    private function seedSection(array $sites, bool $plain = false): array
     {
         $entries = Craft::$app->getEntries();
         $entryType = new EntryType([
-            'name' => 'Report Fixture Entry',
-            'handle' => 'reportFixtureEntry',
+            'name' => $plain ? 'Report Plain Entry' : 'Report Fixture Entry',
+            'handle' => $plain ? 'reportPlainEntry' : 'reportFixtureEntry',
             'hasTitleField' => true,
         ]);
         $layout = new FieldLayout(['type' => Entry::class]);
         $tab = new FieldLayoutTab(['name' => 'Content']);
         $tab->setLayout($layout);
-        $tab->setElements([new EntryTitleField(['required' => true]), ...$this->amounts()]);
+        $tab->setElements([new EntryTitleField(['required' => true]), ...$this->customFields($plain)]);
         $layout->setTabs([$tab]);
         $entryType->setFieldLayout($layout);
         $this->save($entries->saveEntryType($entryType), $entryType, 'entry type');
@@ -129,8 +144,8 @@ final readonly class TestProjectFixtureSeeder
             ]);
         }
         $section = new Section([
-            'name' => 'Report Fixture Entries',
-            'handle' => 'reportFixtureEntries',
+            'name' => $plain ? 'Report Plain Entries' : 'Report Fixture Entries',
+            'handle' => $plain ? 'reportPlainEntries' : 'reportFixtureEntries',
             'type' => Section::TYPE_CHANNEL,
             'propagationMethod' => PropagationMethod::All,
         ]);
@@ -141,14 +156,34 @@ final readonly class TestProjectFixtureSeeder
         return [$section, $entryType];
     }
 
-    private function amounts(): array
+    private function customFields(bool $plain): array
     {
+        if ($plain) {
+            return [];
+        }
+
         return array_map(static fn(string $handle) => new \craft\fieldlayoutelements\CustomField(
             Craft::$app->getFields()->getFieldByHandle($handle)
-        ), ['largeAmount', 'smallAmount']);
+        ), array_keys($this->values()));
     }
 
-    private function seedEntry(Site $site, Section $section, EntryType $entryType): Entry
+    private function values(): array
+    {
+        return [
+            'largeAmount' => 1234567890123.45,
+            'smallAmount' => 123456.78,
+            'details' => ['nested' => [123456.78, 0.0000123456789, '0007', '9007199254740993', false, true, 0, null, []], 'a/b' => 'Å'],
+            'switchOff' => false,
+            'switchOn' => true,
+            'switchDefault' => null,
+            'clockTime' => new \DateTime('2001-01-01 03:04:05'),
+            'midnightTime' => new \DateTime('2030-07-01 00:00:00'),
+            'unsetTime' => null,
+            'datedValue' => new \DateTime('2020-02-03 12:34:00', new \DateTimeZone('UTC')),
+        ];
+    }
+
+    private function seedEntry(Site $site, Section $section, EntryType $entryType, bool $plain = false): Entry
     {
         $entry = new Entry([
             'sectionId' => $section->id,
@@ -156,12 +191,12 @@ final readonly class TestProjectFixtureSeeder
             'siteId' => $site->id,
             'enabled' => true,
             'enabledForSite' => true,
-            'title' => 'Report Fixture Entry',
-            'slug' => 'report-fixture-entry',
+            'title' => $plain ? 'Report Plain Entry' : 'Report Fixture Entry',
+            'slug' => $plain ? 'report-plain-entry' : 'report-fixture-entry',
         ]);
-        $entry->setFieldValues(['largeAmount' => 1234567890123.45, 'smallAmount' => 123456.78]);
+        $entry->setFieldValues($plain ? [] : $this->values());
         $this->save(
-            Craft::$app->getElements()->saveElement($entry, runValidation: false, updateSearchIndex: false),
+            Craft::$app->getElements()->saveElement($entry, updateSearchIndex: false),
             $entry,
             'entry',
         );
@@ -170,7 +205,7 @@ final readonly class TestProjectFixtureSeeder
     }
 
     /** @param list<Site> $sites */
-    private function seedCategoryGroup(array $sites): CategoryGroup
+    private function seedCategoryGroup(array $sites, bool $plain = false): CategoryGroup
     {
         $settings = [];
         foreach ($sites as $site) {
@@ -180,14 +215,14 @@ final readonly class TestProjectFixtureSeeder
             ]);
         }
         $group = new CategoryGroup([
-            'name' => 'Report Fixture Categories',
-            'handle' => 'reportFixtureCategories',
+            'name' => $plain ? 'Report Plain Categories' : 'Report Fixture Categories',
+            'handle' => $plain ? 'reportPlainCategories' : 'reportFixtureCategories',
             'maxLevels' => 1,
         ]);
         $layout = new FieldLayout(['type' => Category::class]);
         $tab = new FieldLayoutTab(['name' => 'Content']);
         $tab->setLayout($layout);
-        $tab->setElements($this->amounts());
+        $tab->setElements($this->customFields($plain));
         $layout->setTabs([$tab]);
         $group->setFieldLayout($layout);
         $group->setSiteSettings($settings);
@@ -198,12 +233,12 @@ final readonly class TestProjectFixtureSeeder
             'siteId' => $sites[0]->id,
             'enabled' => true,
             'enabledForSite' => true,
-            'title' => 'Report Fixture Category',
-            'slug' => 'report-fixture-category',
+            'title' => $plain ? 'Report Plain Category' : 'Report Fixture Category',
+            'slug' => $plain ? 'report-plain-category' : 'report-fixture-category',
         ]);
-        $category->setFieldValues(['largeAmount' => 1234567890123.45, 'smallAmount' => 123456.78]);
+        $category->setFieldValues($plain ? [] : $this->values());
         $this->save(
-            Craft::$app->getElements()->saveElement($category, runValidation: false, updateSearchIndex: false),
+            Craft::$app->getElements()->saveElement($category, updateSearchIndex: false),
             $category,
             'category',
         );

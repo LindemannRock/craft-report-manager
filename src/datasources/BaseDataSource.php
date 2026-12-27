@@ -11,6 +11,10 @@ namespace lindemannrock\reportmanager\datasources;
 use Craft;
 use craft\base\ElementInterface;
 use craft\elements\db\ElementQuery;
+use craft\fields\data\JsonData;
+use craft\fields\Json;
+use craft\fields\Lightswitch;
+use craft\fields\Time;
 use craft\helpers\DateTimeHelper;
 use craft\helpers\Db;
 use DateTime;
@@ -305,6 +309,59 @@ abstract class BaseDataSource implements DataSourceInterface
     protected function formatExportDate(?DateTimeInterface $date): string
     {
         return $date?->format('Y-m-d H:i:s') ?? '';
+    }
+
+    /** Resolve per-layout overrides before interpreting a selected custom field. */
+    protected function formatCraftField(ElementInterface $element, string $handle): string
+    {
+        $field = $element->getFieldLayout()?->getFieldByHandle($handle);
+        if ($field === null) {
+            return '';
+        }
+
+        $value = $element->getFieldValue($handle);
+        if ($field instanceof Lightswitch && is_bool($value)) {
+            return $value ? '1' : '0';
+        }
+        if ($field instanceof Time && $value instanceof DateTimeInterface) {
+            return $value->format('H:i:s');
+        }
+        if ($field instanceof Json && $value instanceof JsonData) {
+            $data = $value->getValue();
+            // Craft retains the original input when request JSON cannot be parsed.
+            if (is_array($data) && isset($data['__ERROR__'], $data['__VALUE__']) && is_string($data['__VALUE__'])) {
+                return $data['__VALUE__'];
+            }
+
+            return $this->encodeJsonField($data);
+        }
+
+        return $this->formatExportValue($value);
+    }
+
+    /** Encode only JSON values. Keep float tokens independent of even locked PHP settings. */
+    private function encodeJsonField(mixed $value, int $depth = 0): string
+    {
+        if (is_float($value) && is_finite($value)) {
+            $token = sprintf('%.*h', -1, $value);
+            return strpbrk($token, '.e') === false ? $token . '.0' : $token;
+        }
+        $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+        if (is_scalar($value) || $value === null) {
+            return json_encode($value, $flags);
+        }
+        if ($depth >= 512 || (!is_array($value) && !$value instanceof \stdClass)) {
+            throw new \JsonException('Invalid JSON field structure.');
+        }
+
+        $list = is_array($value) && array_is_list($value);
+        $parts = [];
+        foreach ($value as $key => $item) {
+            $prefix = $list ? '' : json_encode((string)$key, $flags) . ':';
+            $parts[] = $prefix . $this->encodeJsonField($item, $depth + 1);
+        }
+
+        return $list ? '[' . implode(',', $parts) . ']' : '{' . implode(',', $parts) . '}';
     }
 
     /**

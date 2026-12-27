@@ -34,6 +34,18 @@ Site ID, Site Handle, and Site Name are included on every row, which makes expor
 - **Filter by date:** Date Created *(default)*, Date Updated.
 - **Exported system fields:** ID, UID, Title, Slug, URI, Status, Site ID, Site Handle, Site Name, Level, Parent — plus the group's custom fields.
 
+## Reading Craft custom fields
+
+CSV, JSON and XLSX use the same text for these Entry and Category fields. In a combined report, check the section or category group before interpreting a blank cell.
+
+| Field | What you’ll see |
+|---|---|
+| Lightswitch | `1` for on and `0` for off, including the field’s default when Craft applies it. A missing field leaves the cell blank. |
+| Time | A 24-hour clock with seconds, such as `03:04:05`. Midnight is `00:00:00`. An unset time is blank. Date fields and system timestamps keep their dates. |
+| JSON | One cell of JSON text. Nested values retain the structure and numeric precision that Craft supplies. For example, `[123456.78,"0007",false]` keeps the amount, the leading zeros in the string and the boolean. |
+
+In a JSON export, read the report first, then decode the JSON field’s text if you need its individual values. For large identifiers, store the digits as strings in Craft. An export can’t recover precision already lost when the data was saved.
+
 ## Formie
 
 > *Generate reports from Formie form submissions.*

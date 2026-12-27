@@ -370,7 +370,7 @@ class CategoriesDataSource extends BaseDataSource implements ResumableDataSource
             'parent' => $this->getParentLabel($category),
             'dateCreated' => $this->formatExportDate($category->dateCreated),
             'dateUpdated' => $this->formatExportDate($category->dateUpdated),
-            default => $this->formatExportValue($category->getFieldValue($handle)),
+            default => $this->formatCraftField($category, $handle),
         };
     }
 

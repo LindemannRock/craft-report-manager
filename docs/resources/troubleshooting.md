@@ -22,6 +22,14 @@ If a relationship is still blank, check that Formie can retrieve the selected el
 
 Check the field’s checked and unchecked labels in Formie 3. A saved decline used to look blank and a checked answer used to appear as `1`. Update import rules to accept the [current Agree values](../feature-tour/data-sources.md#formie) and regenerate reports from the saved submissions. You cannot distinguish a decline from an unanswered question using an old blank cell alone.
 
+## A Craft switch, time or JSON value changed after an update
+
+If your importer treated every blank Lightswitch as off, change it to read `0` as off and `1` as on. Leave blanks unmapped when the field is missing. Older files used the same blank for off and missing, so check the original Entry or Category before updating existing records.
+
+Read Time columns as `H:i:s`, including midnight (`00:00:00`). Don’t use the date from an older Time cell to assign a calendar day. For JSON fields, compare the decoded cell with the saved value in Craft. Older exports could round a nested amount even when a separate Number column was correct.
+
+Before switching versions, let active exports finish and pause new runs. Restart long-running workers on every host with the same version. Generate fresh reports for affected imports. Completed files and rows saved by earlier workers retain their original text. If you roll back, pause affected imports until you’ve checked the output again.
+
 ## An amount looks rounded or a numeric export keeps retrying
 
 Compare the saved value in Craft with the raw CSV or JSON before opening it in a spreadsheet. A missing trailing zero can be a display difference. A changed amount, such as `123460` in place of `123456.78`, needs a fresh export.

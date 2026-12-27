@@ -1,14 +1,14 @@
 {
     "schemaVersion": 1,
     "declared": {
-        "integrationClasses": 47,
-        "testMethods": 293,
+        "integrationClasses": 48,
+        "testMethods": 296,
         "allowedIdentifierDebt": [
             "tests/Integration/MultiSiteBatchOrderingTest.php: MultiSiteBatchOrderingTest"
         ]
     },
     "executedMinimum": {
-        "tests": 439,
+        "tests": 448,
         "assertions": 7649,
         "errors": 0,
         "failures": 0,
