@@ -263,6 +263,11 @@ class ExportContinuation
                     foreach ($entity['positions'] as $column => $position) {
                         $aligned[$position] = $row[$column] ?? '';
                     }
+                    // Record output boundaries, including skipped selections and duplicate form names.
+                    if ($plan['combined'] && $plan['format'] === 'xlsx') {
+                        $sourceNumber = $state['entity'] + 1;
+                        $state['sourceCounts'][$sourceNumber] = ($state['sourceCounts'][$sourceNumber] ?? 0) + 1;
+                    }
                     $rows[] = $aligned;
                     $state['written']++;
                 }
@@ -287,9 +292,36 @@ class ExportContinuation
     {
         $writer = new StreamedExportWriter($plan['format'], $plan['headers'], $stage, $plan['writer']);
         try {
+            $combined = $plan['format'] === 'xlsx' && $plan['combined'];
+            $counts = $state['sourceCounts'] ?? [];
+            // Older workers committed aligned rows without per-source counts.
+            $legacy = $combined && array_sum($counts) !== $state['written'];
+            $names = $legacy ? array_column($plan['entities'], 'name') : [];
+            $remaining = current($counts);
             for ($part = $state['firstOutput']; $part <= $state['lastOutput']; $part++) {
                 $this->requireTime($started, 300);
-                $writer->writeRows($work->read('output-' . $part));
+                $rows = $work->read('output-' . $part);
+                if (!$combined) {
+                    $writer->writeRows($rows);
+                } else {
+                    foreach ($rows as $row) {
+                        if ($legacy) {
+                            $matches = array_keys($names, $row[0], true);
+                            // Equal legacy labels cannot identify distinct entities.
+                            // S0 refers to this record's source cell in column A.
+                            $writer->writeRows([$row], count($matches) === 1 ? $matches[0] + 1 : 0);
+                            continue;
+                        }
+                        $number = key($counts);
+                        if (!$remaining || $plan['entities'][$number - 1]['name'] !== $row[0]) {
+                            throw new \RuntimeException('Unexpected XLSX source boundary.');
+                        }
+                        $writer->writeRows([$row], $number);
+                        if (--$remaining === 0) {
+                            $remaining = next($counts);
+                        }
+                    }
+                }
                 if ($progressCallback !== null) {
                     $progressCallback(95 + (int)(3 * ($part - $state['firstOutput'] + 1) / ($state['lastOutput'] - $state['firstOutput'] + 1)));
                 }

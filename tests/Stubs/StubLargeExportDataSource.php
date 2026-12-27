@@ -27,6 +27,12 @@ final class StubLargeExportDataSource implements DataSourceInterface
 
     public static array $sharedValues = [];
 
+    /**
+     * @var array<string, mixed> Producer-owned cells reused across records and batches.
+     * @since 5.7.0
+     */
+    public static array $referencedFields = [];
+
     public static ?string $primaryEntityHandle = null;
 
     public static function handle(): string
@@ -91,6 +97,7 @@ final class StubLargeExportDataSource implements DataSourceInterface
     {
         self::$exportRequests = [];
         self::$sharedValues = [];
+        self::$referencedFields = [];
         self::$primaryEntityHandle = null;
     }
 
@@ -187,16 +194,21 @@ final class StubLargeExportDataSource implements DataSourceInterface
 
         $records = $this->getRecords($entityId, ['limit' => $limit, 'offset' => $offset]);
 
-        return [
-            'headers' => array_column($fields, 'label'),
-            'rows' => array_map(
-                static fn(array $record): array => array_map(
-                    static fn(array $field): mixed => $record[$field['handle']],
-                    $fields,
-                ),
-                $records,
-            ),
-        ];
+        $rows = [];
+        foreach ($records as $record) {
+            $row = [];
+            foreach ($fields as $field) {
+                $handle = $field['handle'];
+                if (array_key_exists($handle, self::$referencedFields)) {
+                    $row[] = &self::$referencedFields[$handle];
+                } else {
+                    $row[] = $record[$handle];
+                }
+            }
+            $rows[] = $row;
+        }
+
+        return ['headers' => array_column($fields, 'label'), 'rows' => $rows];
     }
 
     public function getSettingsHtml(): ?string

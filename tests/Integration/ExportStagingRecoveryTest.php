@@ -70,6 +70,7 @@ final class ExportStagingRecoveryTest extends TestCase
     {
         yield ['immediate', 'json'];
         yield ['rows', 'csv'];
+        yield ['rows', 'xlsx'];
         yield ['close', 'xlsx'];
         yield ['provider', 'xlsx'];
     }

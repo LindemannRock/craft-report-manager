@@ -52,7 +52,8 @@ function fflush($stream): bool
 /** @param resource $stream */
 function fclose($stream): bool
 {
-    $file = stream_get_meta_data($stream)['uri'] !== 'php://memory';
+    $uri = stream_get_meta_data($stream)['uri'];
+    $file = $uri !== 'php://memory' && !str_ends_with($uri, '.rows');
     $closed = \fclose($stream);
     if ($file && OutputFault::$mode === 'double') {
         throw new \RuntimeException('Secondary close failure.');

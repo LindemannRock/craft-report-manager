@@ -1030,6 +1030,7 @@ class ExportService extends Component
                         $writer,
                         $allHeaders,
                         $entityName,
+                        $entityIndex,
                         $headerPlan,
                         $targetPositions,
                     ): void {
@@ -1054,7 +1055,7 @@ class ExportService extends Component
                             $combinedRows[] = $combinedRow;
                         }
 
-                        $writer->writeRows($combinedRows);
+                        $writer->writeRows($combinedRows, $entityIndex + 1);
                     },
                     fn(int $processed, int $total) => $this->updateStandardExportProgress(
                         $export,

@@ -16,7 +16,7 @@ Updating Report Manager leaves existing files and previously prepared queue rows
 
 Earlier Formie 3 reports could show `Array` for each Table or Repeater row and leave related elements or uploads blank. Update Report Manager on the web server and queue workers, then start a fresh export. Downloading a completed export again gives you the original file.
 
-If a relationship is still blank, check that Formie can retrieve the selected element on the submission’s site. For unusually long tables, compare the CSV or JSON with the submission. A spreadsheet cell can exceed Excel’s limit of 253 line feeds or 32,767 UTF-16 units.
+If a relationship is still blank, check that Formie can retrieve the selected element on the submission’s site. For unusually long tables, [reassemble the exported answer](../feature-tour/exports.md#reading-a-standard-excel-report) or compare the JSON with the submission.
 
 ## An Agree column changed after an update
 
@@ -52,10 +52,10 @@ Updating workers leaves older completed files unchanged. If the downloaded byte 
 
 Check the export details or ask an administrator to look up the export ID in the worker log. A location such as `sheet 1 cell B3` points to the second column of the second data row. A combined report adds a source column at the left.
 
-- **Long answers** — Choose JSON to keep the report text together. Excel allows 253 line feeds and 32,767 UTF-16 units per cell. A 255-row Table or Repeater already needs 254 separators. Line breaks inside answers count too, and an emoji can use two units.
-- **Literal text or numbers** — Overlapping Excel escape sequences such as `_x0041_x0042_` can change on opening. A custom source can also supply a number that would round in Excel. Use JSON for text and check the source value before relying on spreadsheet calculations.
-- **Sheet name** — Excel reserves `History`. Escape sequences and names longer than 31 UTF-16 units after shortening can also prevent generation. Use another format if the source name cannot change.
-- **Incomplete workbook** — Check the worker’s temporary storage, quotas and write permissions. Allow space for both the uncompressed worksheet and the finished archive. After fixing storage, start a fresh export.
+- **A reference in place of an answer** — A 255-row Table or Repeater needs at least 254 line breaks. Excel allows 253 line feeds and 32,767 UTF-16 units per cell. An emoji can use two units. Longer answers and overlapping literal escapes such as `_x0041_x0042_` go on [Details](../feature-tour/exports.md#reading-a-standard-excel-report). Choose JSON if you need the projected answer in one string.
+- **An unexpected total** — Check the affected addresses on Details. Excel ignores exact numbers stored as text when summing a range. Ask the source developer to check for nonfinite numbers, invalid text or values that must support calculations if generation stops.
+- **A tab named Export** — Look for the Title entry on Details. Excel reserves `History`, restricts punctuation and limits names to 31 UTF-16 units. Outer apostrophes and escape sequences can also change the displayed name.
+- **Incomplete workbook** — Check the worker’s temporary storage, quotas and write permissions, including when the destination is a volume. Allow space for private rows used to measure columns, uncompressed worksheets and the finished archive. Actual space depends on the answers. After fixing storage, start a fresh export.
 
 Older files can contain a partial sheet, rounded numbers or changed line endings even if they open. Regenerate affected reports from the original records. Keep submission contents out of support requests.
 

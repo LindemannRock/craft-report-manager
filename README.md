@@ -23,6 +23,7 @@ This plugin is in active development and not yet available on the Craft Plugin S
 - **Saved Reports** — Define a report once (data source, entities, fields, date range, format) and generate exports from it on demand
 - **Data Sources** — Built-in Craft Entries, Craft Categories, and Formie submissions; extensible for custom sources
 - **Date Filtering** — Named or custom date ranges, applied to a date field you choose per source
+- **Excel report details** — Recover long answers and original tab names, and identify exact numbers stored as text before calculating totals
 - **Export Formats** — CSV (configurable delimiter/enclosure, optional Excel BOM), Excel (XLSX), and JSON
 - **Separate or Combined** — One file per entity, or all entities merged into a single file
 - **Scheduling** — Run reports automatically from every 6 hours through yearly, via Craft's queue

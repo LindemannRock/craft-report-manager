@@ -28,7 +28,7 @@ use verbb\formie\fields\SingleLineText;
  */
 abstract class FormieExportTestCase extends TestCase
 {
-    protected function checkDelivery(Form $form, array $labels, array $expected, array $sensitive, ?string $blockedCell = null): void
+    protected function checkDelivery(Form $form, array $labels, array $expected, array $sensitive, int $splitFields = 0): void
     {
         $request = Craft::$app->getRequest();
         $response = Craft::$app->getResponse();
@@ -55,25 +55,17 @@ abstract class FormieExportTestCase extends TestCase
                             ? $this->exports->createCombinedExport('formie', [$form->id], $format, $options)
                             : $this->exports->createExport('formie', $form->id, $format, $options);
                         try {
-                            $blocked = $format === 'xlsx' && $blockedCell !== null;
-                            $cell = $blocked ? chr(ord($blockedCell) + (int)$combined) . '2' : null;
                             if ($queued) {
-                                $this->runQueue($steps, $export, $headers, $rows, $sensitive, $cell);
+                                $this->runQueue($steps, $export, $headers, $rows, $sensitive);
                             } else {
                                 self::assertNotNull($this->exports->generateImmediateExport($export->id, $export->uid));
                             }
                             $export->refresh();
-                            if ($blocked) {
-                                self::assertTrue($export->isFailed());
-                                self::assertSame($queued ? ExportContinuation::failureMessage() : "XLSX sheet 1 cell $cell cannot preserve text.", $export->errorMessage);
-                                self::assertFileDoesNotExist($export->filePath);
-                                continue;
-                            }
                             self::assertTrue($export->isCompleted() && (int)$export->recordCount === count($rows));
                             $download = $this->download($export);
                             self::assertTrue(hash_file('sha256', $export->filePath) === hash('sha256', $download));
                             self::assertSame((int)$export->fileSize, strlen($download));
-                            $parsed = $this->parseDownload($format, $download, $headers, count($rows));
+                            $parsed = $this->parseDownload($format, $download, $headers, count($rows), $splitFields, $combined, $export->entityName);
                             $this->checkRows($parsed, $rows, $sensitive);
                         } finally {
                             self::assertTrue($this->exports->deleteExport($export->id));
@@ -88,22 +80,14 @@ abstract class FormieExportTestCase extends TestCase
         }
     }
 
-    private function runQueue(ExportStepQueue $queue, ExportRecord $export, array $headers, array $rows, array $sensitive, ?string $cell): void
+    private function runQueue(ExportStepQueue $queue, ExportRecord $export, array $headers, array $rows, array $sensitive): void
     {
         self::assertTrue($this->exports->queueExportGeneration($export));
         $checked = false;
         for ($step = 0; $queue->messages !== [] && $step < 20; $step++) {
             $job = $queue->serializer->unserialize(array_shift($queue->messages));
             self::assertInstanceOf(\lindemannrock\reportmanager\jobs\GenerateExportJob::class, $job);
-            try {
-                $job->execute($queue);
-            } catch (\RuntimeException $error) {
-                if (!$checked || $cell === null) {
-                    throw $error;
-                }
-                self::assertSame("XLSX sheet 1 cell $cell cannot preserve text.", $error->getPrevious()?->getMessage());
-                self::assertFalse($job->canRetry(3, $error));
-            }
+            $job->execute($queue);
             $export->refresh();
             $state = $export->getMetadataArray()[ExportContinuation::STATE_KEY] ?? [];
             if (!$checked && ($state['phase'] ?? null) === 'assembly') {
@@ -142,7 +126,7 @@ abstract class FormieExportTestCase extends TestCase
         }
     }
 
-    private function parseDownload(string $format, string $bytes, array $headers, int $count): array
+    private function parseDownload(string $format, string $bytes, array $headers, int $count, int $splitFields, bool $combined, string $title): array
     {
         if ($format === 'json') {
             $records = json_decode($bytes, true, flags: JSON_THROW_ON_ERROR);
@@ -167,11 +151,38 @@ abstract class FormieExportTestCase extends TestCase
         } else {
             $path = $this->createTrackedTempDirectory('form-workbook-') . '/report.xlsx';
             file_put_contents($path, $bytes);
-            foreach (WorkbookReader::rows($path, [$count + 1], count($headers)) as $cells) {
+            $counts = [$count + 1];
+            $widths = [count($headers)];
+            $titles = [$title];
+            if ($splitFields) {
+                $counts[] = 1 + 2 * $splitFields;
+                $widths[] = 8;
+                $titles[] = 'Details';
+            }
+            $reader = WorkbookReader::rows($path, $counts, $widths, $titles);
+            $rows = iterator_to_array($reader);
+            $extra = array_splice($rows, $count + 1);
+            foreach ($rows as $cells) {
                 foreach ($cells as $cell) {
                     self::assertIsString($cell);
                 }
-                $rows[] = $cells;
+            }
+            if ($splitFields) {
+                self::assertSame(['Source', 'Record', 'F#', 'Sheet#!A1', 'Type', 'i', 'n', 'Details'], array_shift($extra));
+                for ($i = 0; $i < $splitFields; $i++) {
+                    $column = $i + (int)$combined;
+                    $field = 'F' . ($column + 1);
+                    $cell = '1!' . chr(65 + $column) . '2';
+                    self::assertSame("[Details S1 R1 $field]", $rows[1][$column]);
+                    $rows[1][$column] = '';
+                    foreach ([1, 2] as $part) {
+                        $detail = array_shift($extra);
+                        self::assertSame(['S1', 'R1', $field, $cell, 'Text', $part, 2], array_slice($detail, 0, 7));
+                        self::assertIsString($detail[7]);
+                        $rows[1][$column] .= $detail[7];
+                    }
+                }
+                self::assertSame([], $extra);
             }
         }
         self::assertTrue(array_shift($rows) === $headers);

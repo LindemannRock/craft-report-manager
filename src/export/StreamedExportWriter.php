@@ -8,7 +8,6 @@
 
 namespace lindemannrock\reportmanager\export;
 
-use lindemannrock\base\export\StreamingXlsxWriter;
 use lindemannrock\base\helpers\ExportHelper;
 use lindemannrock\reportmanager\storage\ExportStaging;
 
@@ -32,7 +31,7 @@ final class StreamedExportWriter
     private int $expectedBytes = 0;
     private int $serializedRows = 0;
 
-    private ?StreamingXlsxWriter $xlsxWriter = null;
+    private ?XlsxProjection $xlsxWriter = null;
 
     /** @var string[] */
     private array $headers;
@@ -47,7 +46,7 @@ final class StreamedExportWriter
 
     /**
      * @param string[] $headers Export column labels
-     * @param array{delimiter?: string, enclosure?: string, includeBom?: bool, sheetTitle?: string} $options
+     * @param array{delimiter?: string, enclosure?: string, includeBom?: bool, sheetTitle?: string, requireNumbers?: bool} $options
      */
     public function __construct(
         private readonly string $format,
@@ -81,13 +80,13 @@ final class StreamedExportWriter
      *
      * @param array<int, array<int, mixed>> $rows
      */
-    public function writeRows(array $rows): void
+    public function writeRows(array $rows, int $source = 1): void
     {
         foreach ($rows as $row) {
             match ($this->format) {
                 'csv' => $this->writeCsvRow($row),
                 'json' => $this->writeJsonRow($row),
-                'xlsx' => $this->writeXlsxRow($row),
+                'xlsx' => $this->writeXlsxRow($row, $source),
                 default => throw new \LogicException("Unsupported export format: {$this->format}"),
             };
             $this->serializedRows++;
@@ -133,14 +132,7 @@ final class StreamedExportWriter
             return;
         }
 
-        if ($this->xlsxWriter !== null) {
-            try {
-                $this->xlsxWriter->abort();
-            } catch (\Throwable) {
-                // The original generation exception is more useful.
-            }
-            $this->xlsxWriter = null;
-        }
+        $this->xlsxWriter = null;
 
         foreach ([$this->record, $this->stream] as $handle) {
             if (is_resource($handle)) {
@@ -179,12 +171,11 @@ final class StreamedExportWriter
     private function openXlsx(): void
     {
         $this->reservation = $this->identity($this->tempPath, 0);
-        $this->xlsxWriter = new StreamingXlsxWriter($this->stage->directory);
-        $this->xlsxWriter->beginSheet(
-            $this->sanitizeSheetTitle((string)($this->options['sheetTitle'] ?? 'Export')),
+        $this->xlsxWriter = new XlsxProjection(
+            $this->stage,
             $this->headers,
-            filter: false,
-            rollover: true,
+            (string)($this->options['sheetTitle'] ?? 'Export'),
+            $this->options['requireNumbers'] ?? false,
         );
     }
 
@@ -316,19 +307,13 @@ final class StreamedExportWriter
     }
 
     /** @param array<int, mixed> $row */
-    private function writeXlsxRow(array $row): void
+    private function writeXlsxRow(array $row, int $source): void
     {
         if ($this->xlsxWriter === null) {
             throw new \RuntimeException('XLSX export writer is not open.');
         }
 
-        $values = array_values($row);
-        foreach ($values as $index => $value) {
-            if ($value instanceof \Stringable) {
-                $values[$index] = (string)$value;
-            }
-        }
-        $this->xlsxWriter->row($values);
+        $this->xlsxWriter->append($row, $source, $this->serializedRows + 1);
     }
 
     private function closeJson(): void
@@ -343,24 +328,14 @@ final class StreamedExportWriter
             throw new \RuntimeException('XLSX export writer is not open.');
         }
 
-        $this->xlsxWriter->endSheet();
-        $result = $this->xlsxWriter->finish();
+        $result = $this->xlsxWriter->finish($this->serializedRows);
         $this->xlsxWriter = null;
-        // Only the first physical sheet has a header.
-        $remaining = $this->serializedRows + 1;
-        foreach ($result['sheets'] as $sheet) {
-            if ($remaining <= 0 || $sheet['rows'] !== min(1048576, $remaining)
-                || $sheet['columns'] !== count($this->headers)) {
-                throw new \RuntimeException('Unexpected XLSX dimensions.');
-            }
-            $remaining -= $sheet['rows'];
-        }
         $path = $result['path'];
         $this->expectedBytes = $result['bytes'];
         // Adopt only the verified file over our original empty reservation.
         $identity = $this->identity($path, $this->expectedBytes);
         $this->stage->verify($this->tempPath);
-        if ($remaining !== 0 || $this->expectedBytes <= 0
+        if ($this->expectedBytes <= 0
             || $this->reservation !== $this->identity($this->tempPath, 0)
             || !rename($path, $this->tempPath)
             || $identity !== $this->identity($this->tempPath, $this->expectedBytes)
@@ -399,13 +374,5 @@ final class StreamedExportWriter
             $offset += $written;
         }
         $this->expectedBytes += $length;
-    }
-
-    private function sanitizeSheetTitle(string $title): string
-    {
-        $title = preg_replace('/[\\\\\/\*\?\[\]\:]/', '_', $title) ?: 'Export';
-        $title = trim($title) !== '' ? trim($title) : 'Export';
-
-        return mb_substr($title, 0, 31);
     }
 }

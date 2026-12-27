@@ -152,9 +152,9 @@ final class FormieAnswerExportTest extends FormieExportTestCase
             array_unshift($rows, [implode("\n", $lines), implode("\n", $names)]);
         }
         self::assertTrue($rows === $source->exportToArray($form->id, ['items', 'guests'])['rows']);
-        $this->checkDelivery($form, ['Items', 'Guests'], $rows, [], 'A');
-        $this->checkDelivery($form, ['Guests'], array_map(static fn($row) => [$row[1]], $rows), [], 'A');
-        $this->checkDelivery($form, ['Longitems'], $longRows, [], 'A');
+        $this->checkDelivery($form, ['Items', 'Guests'], $rows, [], 2);
+        $this->checkDelivery($form, ['Guests'], array_map(static fn($row) => [$row[1]], $rows), [], 1);
+        $this->checkDelivery($form, ['Longitems'], $longRows, [], 1);
     }
 
     public function testSavedMultilineTextAndOverlappingEscapes(): void
@@ -169,7 +169,7 @@ final class FormieAnswerExportTest extends FormieExportTestCase
             }
             self::assertSame($note, $saved->getFieldValue('note'));
             array_unshift($rows, [$note]);
-            $this->checkDelivery($form, ['Note'], $rows, [], $index === 0 ? null : 'A');
+            $this->checkDelivery($form, ['Note'], $rows, [], $index);
         }
     }
 

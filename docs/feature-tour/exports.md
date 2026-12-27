@@ -12,9 +12,23 @@ An **export** is a single generated file produced from a report (or a scheduled 
 
 Which formats are offered is controlled by the CSV / JSON / Excel toggles in **Settings → Interface**. The pre-selected format for new reports is set by **Default Export Format** in **Settings → Export**.
 
-**Choosing Excel for a standard report** — Phone numbers, leading zeros and other values supplied as text stay text, even when they start with `=`. Native numbers stay numeric when Excel can represent them within 15 significant digits and the value survives conversion exactly. If a cell cannot be preserved, generation stops before publication. For large Formie answers, [check the spreadsheet limits](../resources/troubleshooting.md#a-standard-excel-export-fails).
+### Reading a standard Excel report
 
-The first row stays frozen on the first sheet. Columns start at a fixed width of 18, so widen a column to see a long identifier. After 1,048,575 records the next sheet starts with data in row 1. Use the first sheet’s column order when importing subsequent sheets.
+Each submission occupies one row. Phone numbers, leading zeros and other answers supplied as text stay text, even when they start with `=`. The first row stays frozen. Columns fit the headings and values, with two characters of padding and widths between 10 and 60. Long text wraps.
+
+After 1,048,575 records, the next sheet starts with data in row 1. Use the original column order. The same rule applies separately to **Details**, which appears after the report sheets only when a value needs special handling. If your report is already named Details, look for **Details 2**.
+
+**Reassemble a long answer** by matching a reference such as `[Details S2 R17 F4]` to the rows on that tab.
+
+1. Find source 2, record 17 and field 4. These numbers identify the source in export order, the record across all report sheets and the column counting from the left, including the source column in a combined report. They apply only to this download. The address `1!D18` means sheet 1, cell D18 in the original file.
+2. Read the **Text** rows in part order (`i`) and check you have every part from 1 through the total (`n`). Include any continuation sheets.
+3. Join the last column exactly as written, without trimming or adding spaces or line breaks. This restores the report text, including the separators in a Formie Table or Repeater. The original nested submission structure is available in Formie.
+
+A **Header** row uses `S0 R0` with the original column number. A **Title** row uses `S0 R0 F0` and preserves the name of a tab that Excel could not use. Look for the report under **Export** in that case. A literal answer that looks like a reference has its own entry. Always match the position before following a reference. On older queued jobs with indistinguishable source names, `S0` on a data row points to that record’s source in column A.
+
+**Before sorting or totaling**, check Details for exact numbers stored as text. A native number stays numeric when Excel can represent it exactly within its range and 15 significant digits. Otherwise the original cell holds round-trip text and Details lists its address and value. Excel sorts those cells as text and skips them in a range passed to `SUM`. Use a tool that supports the required precision for calculations. Converting the column to Excel numbers can round the values.
+
+See [Excel export troubleshooting](../resources/troubleshooting.md#a-standard-excel-export-fails) for limits and storage requirements.
 
 Entry and Category Number fields export as text. For example, a value of `123456.78` stays `123456.78` even when PHP normally displays fewer digits. The export uses the value Craft returns, so a field displayed as `12.50` may appear as `12.5`. CSV readers can apply their own formatting when they open the file.
 

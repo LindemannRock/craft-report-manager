@@ -336,6 +336,9 @@ class ResumableExportGenerationTest extends TestCase
         try {
             ResumableExportSource::$count = 102;
             ResumableExportSource::$values = [102 => 123456.78];
+            if ($format === 'xlsx') {
+                ResumableExportSource::$values[1] = PHP_INT_MAX;
+            }
             $export = $this->createExport($format, true);
             self::assertTrue($this->exports->queueExportGeneration($export, true));
             $this->step();
@@ -375,6 +378,15 @@ class ResumableExportGenerationTest extends TestCase
             $this->drain($export);
             $rows = $this->readRows($export);
             self::assertSame(202, $export->recordCount);
+            if ($format === 'xlsx') {
+                $book = iterator_to_array(WorkbookReader::rows($export->filePath, [203, 3], [3, 8], [$export->entityName, 'Details']));
+                self::assertSame($rows, array_slice($book, 1, 202));
+                foreach ([1, 102] as $i => $record) {
+                    self::assertSame((string)PHP_INT_MAX, $book[$record][2]);
+                    self::assertSame(['S' . ($i + 1), "R$record", 'F3', '1!C' . ($record + 1),
+                        'Exact number as text (sorts as text, excluded from SUM)', 1, 1, (string)PHP_INT_MAX, ], $book[204 + $i]);
+                }
+            }
             self::assertCount(202, $rows);
             $ids = array_values(array_diff(range(1, 102), [2]));
             self::assertSame(array_merge($ids, $ids), array_map('intval', array_column($rows, 1)));

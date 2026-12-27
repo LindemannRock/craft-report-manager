@@ -14,6 +14,7 @@ use craft\queue\QueueInterface;
 use lindemannrock\reportmanager\events\RegisterDataSourcesEvent;
 use lindemannrock\reportmanager\export\OutputFault;
 use lindemannrock\reportmanager\export\StreamedExportWriter;
+use lindemannrock\reportmanager\export\XlsxRows;
 use lindemannrock\reportmanager\jobs\GenerateExportJob;
 use lindemannrock\reportmanager\records\ExportRecord;
 use lindemannrock\reportmanager\services\DataSourcesService;
@@ -272,16 +273,23 @@ final class LargeExportGenerationTest extends TestCase
                     str_repeat('😀', 16383) . 'a', str_repeat("\n", 253), ];
                 $headers = array_map('strval', array_keys($row));
                 $headers[0] = "=Header\r_x0041_";
-                $writer = new StreamedExportWriter('xlsx', $headers, $stage, ['sheetTitle' => 'Survey/日本 😀']);
+                $writer = new StreamedExportWriter('xlsx', $headers, $stage, ['sheetTitle' => 'Survey_日本 😀']);
                 $input = $row;
-                $input[3] = new class() implements \Stringable {
+                $literal = new class() implements \Stringable {
+                    public int $calls = 0;
+
                     public function __toString(): string
                     {
+                        $this->calls++;
                         return '=1+1';
                     }
                 };
+                $owned = $literal;
+                $input[3] = &$owned;
                 $writer->writeRows([$input]);
                 $path = $writer->finish(1);
+                self::assertSame($literal, $owned);
+                self::assertSame(1, $literal->calls);
                 self::assertSame([$headers, $row], iterator_to_array(WorkbookReader::rows($path, [2], count($row), ['Survey_日本 😀'])));
                 self::assertSame($path, $writer->finish(1));
             });
@@ -290,9 +298,111 @@ final class LargeExportGenerationTest extends TestCase
         }
     }
 
+    public static function referencedAnswers(): iterable
+    {
+        yield 'oversized' => [str_repeat('a', 32768), false, 2];
+        yield 'numeric' => [123456.78, false, 0];
+        yield 'two numeric fields' => [123456.78, true, 0];
+        yield 'maximum integer' => [PHP_INT_MAX, true, 1];
+        yield 'minimum integer' => [PHP_INT_MIN, true, 1];
+        yield 'float precision' => [0.1 + 0.2, true, 1];
+        yield 'literal reference' => ['[Details S1 R1 F2]', true, 1];
+        yield 'escape overlap' => ['_x0041_x0042_', true, 2];
+    }
+
+    #[DataProvider('referencedAnswers')]
+    public function testSharedSourceCellsRetainEveryValueAcrossBatches(string|int|float $answer, bool $repeat, int $parts): void
+    {
+        $owned = $answer;
+        $fields = $repeat ? ['id', 'shared', 'primary'] : ['id', 'shared'];
+        $headers = $repeat ? ['Identifier', 'Shared Value', 'Primary Value'] : ['Identifier', 'Shared Value'];
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx', ['fieldHandles' => $fields]);
+        try {
+            StubLargeExportDataSource::$referencedFields['shared'] = &$owned;
+            if ($repeat) {
+                StubLargeExportDataSource::$referencedFields['primary'] = &$owned;
+            }
+            $this->exports->generateImmediateExport($export->id, $export->uid);
+            $export->refresh();
+            self::assertTrue($export->isCompleted(), (string)$export->errorMessage);
+            self::assertSame(1205, (int)$export->recordCount);
+            self::assertSame([0, 1000], array_column(StubLargeExportDataSource::$exportRequests, 'offset'));
+            $counts = [1206];
+            $widths = [count($headers)];
+            $titles = ['Primary Dataset'];
+            $copies = count($headers) - 1;
+            if ($parts) {
+                $counts[] = 1 + 1205 * $copies * $parts;
+                $widths[] = 8;
+                $titles[] = 'Details';
+            }
+            $exact = match ($answer) {
+                PHP_INT_MAX => '9223372036854775807',
+                PHP_INT_MIN => '-9223372036854775808',
+                0.1 + 0.2 => '0.30000000000000004',
+                default => $answer,
+            };
+            $kind = is_string($answer) ? 'Text' : 'Exact number as text (sorts as text, excluded from SUM)';
+            $joined = '';
+            foreach (WorkbookReader::rows($export->filePath, $counts, $widths, $titles) as $index => $row) {
+                if ($index === 0) {
+                    self::assertSame($headers, $row);
+                } elseif ($index <= 1205) {
+                    $expected = [$index];
+                    for ($field = 2; $field <= count($headers); $field++) {
+                        $expected[] = is_string($answer) ? "[Details S1 R$index F$field]" : $exact;
+                    }
+                    if ($row !== $expected) {
+                        self::fail("Wrong main values or types at record $index.");
+                    }
+                } elseif ($index === 1206) {
+                    self::assertSame(['Source', 'Record', 'F#', 'Sheet#!A1', 'Type', 'i', 'n', 'Details'], $row);
+                } else {
+                    $offset = $index - 1207;
+                    $cell = intdiv($offset, $parts);
+                    $record = intdiv($cell, $copies) + 1;
+                    $field = 2 + $cell % $copies;
+                    $address = '1!' . chr(64 + $field) . ($record + 1);
+                    $part = 1 + $offset % $parts;
+                    if (array_slice($row, 0, 7) !== ['S1', "R$record", "F$field", $address, $kind, $part, $parts] || !is_string($row[7])) {
+                        self::fail("Wrong Details identity or type at $address part $part.");
+                    }
+                    $joined .= $row[7];
+                    if ($part === $parts) {
+                        if ($joined !== $exact) {
+                            self::fail("Wrong reconstructed answer at $address (" . strlen($joined) . ' bytes).');
+                        }
+                        $joined = '';
+                    }
+                }
+            }
+            self::assertTrue($owned === $answer, 'The producer-owned value changed.');
+        } finally {
+            StubLargeExportDataSource::reset();
+            self::assertTrue($this->exports->deleteExport($export->id));
+        }
+    }
+
+    public function testScratchEncodingLeavesReferencedFloatsUntouched(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        try {
+            ExportStaging::run($export, static function(ExportStaging $stage): void {
+                $rows = new XlsxRows($stage, ['First', 'Second']);
+                $number = 123456.78;
+                $row = [&$number, &$number];
+                $rows->append($row);
+                self::assertSame(123456.78, $number);
+                self::assertSame([123456.78, 123456.78], $row);
+            });
+        } finally {
+            self::assertTrue($this->exports->deleteExport($export->id));
+        }
+    }
+
     public function testUnrepresentableWorkbookCellsNeverReachPublication(): void
     {
-        foreach ([PHP_INT_MAX, 0.1 + 0.2, 5e-324, INF, str_repeat('😀', 16384), str_repeat("\n", 254), '_x0041_x0042_'] as $value) {
+        foreach ([INF, -INF, NAN, "a\0b", "\xFF", ['unsupported']] as $value) {
             StubLargeExportDataSource::$sharedValues = [1 => $value];
             $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
             $this->exports->generateImmediateExport($export->id, $export->uid);
@@ -303,13 +413,130 @@ final class LargeExportGenerationTest extends TestCase
         }
     }
 
+    public function testDetailsPreserveHeadersEscapesAndReservedReferences(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        ExportStaging::run($export, static function(ExportStaging $stage): void {
+            $header = str_repeat('😀', 16384);
+            $literal = '[Details 2 S1 R1 F1]';
+            $text = "=1\r\n \t_x0041_X0042_x0043_😀" . str_repeat("\n", 507) . " \r";
+            $writer = new StreamedExportWriter('xlsx', [$header, 'Answer'], $stage, ['sheetTitle' => 'dEtAiLs']);
+            $writer->writeRows([[$text, $literal]]);
+            $rows = iterator_to_array(WorkbookReader::rows($writer->finish(1), [2, 10], [2, 8], ['dEtAiLs', 'Details 2']));
+            self::assertSame(['[Details 2 S0 R0 F1]', 'Answer'], array_shift($rows));
+            self::assertSame([$literal, '[Details 2 S1 R1 F2]'], array_shift($rows));
+            self::assertSame(['Source', 'Record', 'F#', 'Sheet#!A1', 'Type', 'i', 'n', 'Details'], array_shift($rows));
+            foreach ([
+                ['S0', 'R0', 'F1', '1!A1', 'Header', 3, $header],
+                ['S1', 'R1', 'F1', '1!A2', 'Text', 5, $text],
+                ['S1', 'R1', 'F2', '1!B2', 'Text', 1, $literal],
+            ] as [$source, $record, $field, $address, $type, $count, $expected]) {
+                $value = '';
+                for ($part = 1; $part <= $count; $part++) {
+                    $detail = array_shift($rows);
+                    self::assertSame([$source, $record, $field, $address, $type, $part, $count], array_slice($detail, 0, 7));
+                    self::assertIsString($detail[7]);
+                    $value .= $detail[7];
+                }
+                self::assertSame($expected, $value);
+            }
+            self::assertSame([], $rows);
+        });
+    }
+
+    public function testIncompatibleTitlesRetainOriginalText(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        foreach (['History', 'HISTORY', 'A/B', "'Name", "Name'", ' A ', '_x0041_', str_repeat('😀', 16), ''] as $title) {
+            ExportStaging::run($export, static function(ExportStaging $stage) use ($title): void {
+                $writer = new StreamedExportWriter('xlsx', ['ID'], $stage, ['sheetTitle' => $title]);
+                $writer->writeRows([[$title]]);
+                $rows = iterator_to_array(WorkbookReader::rows($writer->finish(1), [2, 2], [1, 8], ['Export', 'Details']));
+                self::assertSame([['ID'], [$title]], array_slice($rows, 0, 2));
+                self::assertSame(['S0', 'R0', 'F0', '1!', 'Title', 1, 1, $title], $rows[3]);
+            });
+        }
+    }
+
+    public function testExactNumberDisclosureAndAdaptiveWidths(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        ExportStaging::run($export, static function(ExportStaging $stage): void {
+            $headers = ['Short', 'Longer header', 'Float', 'Large', 'Small', 'Identifier'];
+            $writer = new StreamedExportWriter('xlsx', $headers, $stage, ['sheetTitle' => "O'Brien 😀"]);
+            $values = [true, 1.25, 0.1 + 0.2, PHP_INT_MAX, 5e-324, (string)PHP_INT_MAX];
+            $tail = [null, false, '001', '=1', -1, str_repeat('日', 65)];
+            $writer->writeRows([$values, $tail]);
+            $path = $writer->finish(2);
+            $rows = iterator_to_array(WorkbookReader::rows($path, [3, 4], [6, 8], ["O'Brien 😀", 'Details']));
+            $texts = ['0.30000000000000004', '9223372036854775807', '5.0E-324'];
+            self::assertSame([$headers, [true, 1.25, ...$texts, (string)PHP_INT_MAX], $tail], array_slice($rows, 0, 3));
+            foreach ($texts as $i => $text) {
+                self::assertSame(['S1', 'R1', 'F' . ($i + 3), '1!' . chr(67 + $i) . '2',
+                    'Exact number as text (sorts as text, excluded from SUM)', 1, 1, $text, ], $rows[4 + $i]);
+            }
+            $sheet = simplexml_load_file("zip://$path#xl/worksheets/sheet1.xml");
+            $widths = [];
+            foreach ($sheet->cols->col as $column) {
+                $widths[] = (int)$column['width'];
+            }
+            self::assertSame([10, 15, 21, 21, 10, 60], $widths);
+            self::assertSame('frozen', (string)$sheet->sheetViews->sheetView->pane['state']);
+            self::assertSame('1', (string)$sheet->sheetData->row[0]->c[0]['s']);
+            self::assertSame('0', (string)$sheet->sheetData->row[1]->c[0]['s']);
+            self::assertStringContainsString('wrapText="1"', file_get_contents("zip://$path#xl/styles.xml"));
+        });
+        ExportStaging::run($export, static function(ExportStaging $stage): void {
+            $writer = new StreamedExportWriter('xlsx', ['Total'], $stage, ['requireNumbers' => true]);
+            try {
+                $writer->writeRows([[PHP_INT_MAX]]);
+                self::fail('Required arithmetic lost.');
+            } catch (\RuntimeException $error) {
+                self::assertSame('XLSX sheet 1 cell A2 cannot preserve value.', $error->getMessage());
+            }
+        });
+    }
+
+    public function testPrivateRowDamageStopsHandoff(): void
+    {
+        $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
+        foreach (['replace', 'short', 'append', 'details', 'mode', 'discard'] as $fault) {
+            ExportStaging::run($export, static function(ExportStaging $stage) use ($fault): void {
+                $writer = new StreamedExportWriter('xlsx', ['Value'], $stage);
+                $main = glob($stage->directory . '/*.rows')[0];
+                self::assertSame(0600, fileperms($main) & 0777);
+                try {
+                    OutputFault::$mode = $fault === 'discard' ? 'discard' : null;
+                    $writer->writeRows([['one'], ["_x0041_x0042_"]]);
+                    $detail = array_values(array_diff(glob($stage->directory . '/*.rows'), [$main]))[0];
+                    self::assertSame(0600, fileperms($detail) & 0777);
+                    match ($fault) {
+                        'replace' => file_put_contents($main, str_replace('one', 'two', file_get_contents($main))),
+                        'short' => file_put_contents($main, ''),
+                        'append' => file_put_contents($main, "[]\n", FILE_APPEND),
+                        'details' => file_put_contents($detail, str_replace('0042', '0043', file_get_contents($detail))),
+                        'mode' => chmod($main, 0644),
+                        default => null,
+                    };
+                    $writer->finish(2);
+                    self::fail('Corrupted rows accepted.');
+                } catch (\RuntimeException $error) {
+                    self::assertStringContainsString('scratch', $error->getMessage());
+                    self::assertSame(0, filesize($stage->directory . '/output'));
+                } finally {
+                    OutputFault::$mode = null;
+                }
+            });
+        }
+    }
+
     public function testWorkbookRequiresExactCountAndPrivateReservation(): void
     {
         $export = $this->exports->createExport(StubLargeExportDataSource::handle(), 1, 'xlsx');
-        foreach (['missing', 'mode', 'link', 'History', '_x0041_', 'oversize'] as $case) {
+        foreach (['missing', 'mode', 'link'] as $case) {
             ExportStaging::run($export, static function(ExportStaging $stage) use ($case): void {
                 try {
-                    $title = $case === 'oversize' ? str_repeat('😀', 16) : $case;
+                    $title = $case;
                     $writer = new StreamedExportWriter('xlsx', ['ID'], $stage, ['sheetTitle' => $title]);
                     if ($case === 'mode') {
                         self::assertTrue(chmod($stage->directory . '/output', 0644));
@@ -322,7 +549,6 @@ final class LargeExportGenerationTest extends TestCase
                     self::assertStringContainsString(match ($case) {
                         'missing' => 'row count',
                         'link', 'mode' => 'Unsafe',
-                        default => 'sheet 1 name',
                     }, $error->getMessage());
                 }
             });
@@ -342,16 +568,22 @@ final class LargeExportGenerationTest extends TestCase
         ExportStaging::run($export, static function(ExportStaging $stage): void {
             $writer = new StreamedExportWriter('xlsx', ['ID'], $stage, ['sheetTitle' => 'Sheet2']);
             for ($i = 1; $i <= 1048576; $i++) {
-                $writer->writeRows([[$i]]);
+                $writer->writeRows([[$i === 1048576 ? PHP_INT_MAX : $i]]);
             }
             $index = 0;
-            foreach (WorkbookReader::rows($writer->finish(1048576), [1048576, 1], 1, ['Sheet2', 'Sheet3']) as $row) {
-                if ($row !== [$index ?: 'ID']) {
+            foreach (WorkbookReader::rows($writer->finish(1048576), [1048576, 1, 2], [1, 1, 8], ['Sheet2', 'Sheet3', 'Details']) as $row) {
+                $expected = match ($index) {
+                    1048576 => [(string)PHP_INT_MAX],
+                    1048577 => ['Source', 'Record', 'F#', 'Sheet#!A1', 'Type', 'i', 'n', 'Details'],
+                    1048578 => ['S1', 'R1048576', 'F1', '2!A1', 'Exact number as text (sorts as text, excluded from SUM)', 1, 1, (string)PHP_INT_MAX],
+                    default => [$index ?: 'ID'],
+                };
+                if ($row !== $expected) {
                     self::fail("Unexpected rollover value at $index.");
                 }
                 $index++;
             }
-            self::assertSame(1048577, $index);
+            self::assertSame(1048579, $index);
         });
     }
 

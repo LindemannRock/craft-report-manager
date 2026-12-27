@@ -27,7 +27,7 @@ final class WorkbookReader
      * @param list<int> $counts Physical rows per sheet, including any header.
      * @return \Generator<int, array>
      */
-    public static function rows(string $path, array $counts, int $width, array $titles = []): \Generator
+    public static function rows(string $path, array $counts, int|array $width, array $titles = []): \Generator
     {
         $zip = new ZipArchive();
         Assert::assertTrue($zip->open($path, ZipArchive::CHECKCONS) === true);
@@ -58,7 +58,9 @@ final class WorkbookReader
                 if ($titles !== []) {
                     Assert::assertSame($titles[$index], (string)$sheet['name']);
                 }
-                yield from self::sheet("zip://$path#xl/$target", $count, $width);
+                foreach (self::sheet("zip://$path#xl/$target", $count, is_array($width) ? $width[$index] : $width) as $row) {
+                    yield $row;
+                }
             }
         } finally {
             $zip->close();
