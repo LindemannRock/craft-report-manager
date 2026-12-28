@@ -40,7 +40,7 @@ This plugin is in active development and not yet available on the Craft Plugin S
 - PHP 8.2+
 - [LindemannRock Plugin Base](https://github.com/LindemannRock/craft-plugin-base) 5.43.0+ (required by Composer)
 - [Logging Library](https://github.com/LindemannRock/craft-logging-library) 5.21.3+ (required by Composer; install in CP for log viewing)
-- [Formie](https://verbb.io/craft-plugins/formie) 3.x or 4.6.1+ within 4.x (optional; enables the Formie data source)
+- [Formie](https://verbb.io/craft-plugins/formie) 3.x or 4.7.0+ within 4.x (optional; enables the Formie data source)
 
 ## Installation
 

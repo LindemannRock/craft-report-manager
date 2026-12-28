@@ -22,11 +22,13 @@ Before upgrading, verify that the Base package installed on the web server and e
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| [verbb/formie](https://verbb.io/craft-plugins/formie) | 3.x or 4.6.1+ within 4.x | Enables the Formie form-submissions data source |
-
-On PHP 8.2, Formie 4.6.1 can prevent Composer from resolving dependencies because it requires OpenSpout. Formie 4.6.2 removes that requirement.
+| [verbb/formie](https://verbb.io/craft-plugins/formie) | 3.x or 4.7.0+ within 4.x | Enables the Formie form-submissions data source |
 
 The Formie data source only appears when Formie is installed and enabled. The built-in Craft Entries and Craft Categories data sources work on every Craft install without any optional packages.
+
+## Upgrading to Formie 4.7.0
+
+If you previously disabled a field type, preview existing forms before going live. Formie now keeps saved fields of that type on the form, so inputs that were hidden may reappear. Disabling the type prevents editors from adding new fields of that type. Remove any unwanted fields from the form itself. Check the field selection in reports that use those forms.
 
 ## Upgrading an existing installation
 
