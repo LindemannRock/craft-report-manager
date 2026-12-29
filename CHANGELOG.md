@@ -1,6 +1,6 @@
 # Changelog
 
-## [5.6.7](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.6...v5.6.7) (2026-12-29)
+## [5.6.7](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.6...v5.6.7) - 2026-12-29
 
 
 ### Fixed
