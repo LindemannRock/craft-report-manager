@@ -20,7 +20,7 @@ use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
  * Standard reports contain values, never formulas or required calculations.
  *
  * @internal
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class XlsxProjection
 {

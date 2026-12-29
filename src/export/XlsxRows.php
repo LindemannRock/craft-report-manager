@@ -17,7 +17,7 @@ use lindemannrock\reportmanager\storage\ExportStaging;
  * One logical sheet. Measure once, replay the exact typed rows into Base.
  *
  * @internal
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class XlsxRows
 {

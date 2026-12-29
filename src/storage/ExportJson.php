@@ -14,7 +14,7 @@ use craft\helpers\Json;
  * Round-trip JSON for durable export inputs.
  *
  * @internal
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class ExportJson
 {

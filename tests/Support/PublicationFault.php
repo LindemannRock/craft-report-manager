@@ -13,7 +13,7 @@ namespace lindemannrock\reportmanager\storage;
 /**
  * Process-local faults at the publication boundary.
  *
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class PublicationFault
 {

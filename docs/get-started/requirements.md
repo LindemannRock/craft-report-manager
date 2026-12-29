@@ -13,10 +13,10 @@ Composer pulls these packages automatically. Craft plugin dependencies also need
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| [lindemannrock/craft-plugin-base](https://github.com/LindemannRock/craft-plugin-base) | Build with `StreamingXlsxWriter` | Shared utilities and standard Excel exports |
+| [lindemannrock/craft-plugin-base](https://github.com/LindemannRock/craft-plugin-base) | 5.44.0+ | Shared base plugin utilities (helpers, traits, layouts) |
 | [lindemannrock/craft-logging-library](https://github.com/LindemannRock/craft-logging-library) | 5.21.4+ | Required by Composer; install in Craft to enable log viewing |
 
-Before upgrading, verify that the Base package installed on the web server and every queue worker includes `lindemannrock\base\export\StreamingXlsxWriter`. The Composer constraint alone does not guarantee that the class is available.
+Base 5.44.0 includes the streaming writer for standard Excel exports. Deploy the same Base version to the web server and every queue worker.
 
 ## Optional Integrations
 

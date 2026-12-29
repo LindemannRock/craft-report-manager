@@ -29,7 +29,7 @@ use yii\base\Event;
 use yii\mutex\Mutex;
 
 /**
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class ImmediateExportDeletionTest extends TestCase
 {
@@ -361,7 +361,7 @@ final class ImmediateExportDeletionTest extends TestCase
 }
 
 /**
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class ImmediateExportsController extends ExportsController
 {

@@ -21,7 +21,7 @@ use lindemannrock\reportmanager\records\ExportRecord;
  * even when the adapter or database never acknowledged the operation.
  *
  * @internal
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class ExportPublication
 {

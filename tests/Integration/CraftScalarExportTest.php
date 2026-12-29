@@ -28,7 +28,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
 
 /**
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class CraftScalarExportTest extends TestCase
 {

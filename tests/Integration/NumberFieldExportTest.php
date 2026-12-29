@@ -19,7 +19,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class NumberFieldExportTest extends TestCase
 {

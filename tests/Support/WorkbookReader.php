@@ -19,7 +19,7 @@ use ZipArchive;
 /**
  * Read the standard inline-string workbook independently of the writer.
  *
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class WorkbookReader
 {

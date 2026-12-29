@@ -22,7 +22,7 @@ use verbb\formie\Formie;
 use verbb\formie\models\FieldLayout;
 
 /**
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class FormiePasswordExportTest extends FormieExportTestCase
 {

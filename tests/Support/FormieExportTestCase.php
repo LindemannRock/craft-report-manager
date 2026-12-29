@@ -24,7 +24,7 @@ use verbb\formie\elements\Form;
 use verbb\formie\fields\SingleLineText;
 
 /**
- * @since 5.7.0
+ * @since 5.6.7
  */
 abstract class FormieExportTestCase extends TestCase
 {

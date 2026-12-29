@@ -29,7 +29,7 @@ final class StubLargeExportDataSource implements DataSourceInterface
 
     /**
      * @var array<string, mixed> Producer-owned cells reused across records and batches.
-     * @since 5.7.0
+     * @since 5.6.7
      */
     public static array $referencedFields = [];
 

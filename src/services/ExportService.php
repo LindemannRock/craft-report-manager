@@ -625,7 +625,7 @@ class ExportService extends Component
      * Queue workers already own the lock and call the generators directly.
      *
      * @internal
-     * @since 5.7.0
+     * @since 5.6.7
      */
     public function generateImmediateExport(?int $id, ?string $uid): ?ExportRecord
     {

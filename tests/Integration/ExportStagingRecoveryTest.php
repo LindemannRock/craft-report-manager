@@ -26,7 +26,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Real process death with common database, mutex and durable export storage.
  *
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class ExportStagingRecoveryTest extends TestCase
 {

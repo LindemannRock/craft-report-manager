@@ -15,7 +15,7 @@ use lindemannrock\reportmanager\records\ExportRecord;
  * Disposable local scratch. Only the export lock owner may reclaim earlier attempts.
  *
  * @internal
- * @since 5.7.0
+ * @since 5.6.7
  */
 final class ExportStaging
 {
