@@ -1,5 +1,27 @@
 # Changelog
 
+## [5.6.7](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.6...v5.6.7) - 2026-12-29
+
+
+### Fixed
+
+* **cp:** display Norwegian Bokmål for Craft accounts ([6ae7e1b](https://github.com/LindemannRock/craft-report-manager/commit/6ae7e1b902cafcd5545e5f4f3a860731ed1f9daa))
+* **cp:** preserve header action order on narrow screens ([e5d2fbd](https://github.com/LindemannRock/craft-report-manager/commit/e5d2fbdbe1d66535b72151e08bacf601da1e5c3c))
+* **datasources:** exclude nested Formie 3 passwords from reports ([28f9233](https://github.com/LindemannRock/craft-report-manager/commit/28f9233332d5800c46ce4b2e346b611881f0cc97))
+* **datasources:** preserve Craft JSON precision, switch states and time-only values ([eb813fb](https://github.com/LindemannRock/craft-report-manager/commit/eb813fba35a7e0605951ffaf1cf49cf2d9d5a350))
+* **datasources:** preserve Formie 3 nested answers, relations and consent labels ([7f5ff35](https://github.com/LindemannRock/craft-report-manager/commit/7f5ff35c5f6cb24407ede6bd628ec97b057e5747))
+* **datasources:** raise the supported Formie 4 minimum to 4.7.0 ([1596878](https://github.com/LindemannRock/craft-report-manager/commit/1596878292ff0a358094ee321c12f169386c96c7))
+* **deps:** require Base 5.44.0 and Logging Library 5.21.4 ([b98380f](https://github.com/LindemannRock/craft-report-manager/commit/b98380fa33641b1597d8aba542b6e7e06ff01080))
+* **deps:** require Craft 5.12.7 ([00da31c](https://github.com/LindemannRock/craft-report-manager/commit/00da31c6be4042949bd99f4004e9329b308a2037))
+* **import-export:** preserve long XLSX answers and precise values across sheets ([1a65f7a](https://github.com/LindemannRock/craft-report-manager/commit/1a65f7abc1d62d3fcb099cc7fb026b4385bd9e5b))
+* **import-export:** preserve numeric values in fields, checkpoints and provider payloads ([9d0027a](https://github.com/LindemannRock/craft-report-manager/commit/9d0027adcccd4aac651cc3396da7c8ea95939080))
+* **import-export:** recover private export staging after worker interruption ([a7b5bb7](https://github.com/LindemannRock/craft-report-manager/commit/a7b5bb73fada72fb0fde516aeb46ce318f03a4f5))
+* **import-export:** serialize immediate Quick Export with deletion ([bfbcc3c](https://github.com/LindemannRock/craft-report-manager/commit/bfbcc3c514d993583bb3f9d092cae8d655f3d3ec))
+* **import-export:** verify CSV writes and preserve standard CSV and JSON numbers ([303d7d4](https://github.com/LindemannRock/craft-report-manager/commit/303d7d43b19ecd7aea8be7100adb68ef6405b68e))
+* **import-export:** verify custom provider workbooks before publication ([e12393b](https://github.com/LindemannRock/craft-report-manager/commit/e12393b5939ccc3c2cf19126881807af5e3b5ede))
+* **import-export:** verify export publication and protect retries ([84f8975](https://github.com/LindemannRock/craft-report-manager/commit/84f8975051fcccf4d183b7139836513b0ad26962))
+* **import-export:** verify standard XLSX exports with the Base streaming writer ([39491dd](https://github.com/LindemannRock/craft-report-manager/commit/39491dda302f3488356ee32e6a1cb1b59bad6f8c))
+
 ## [5.6.6](https://github.com/LindemannRock/craft-report-manager/compare/v5.6.5...v5.6.6) - 2026-12-15
 
 
